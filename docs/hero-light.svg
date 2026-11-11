@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="t d">
 <title id="t">Support-MCP: every customer's PC gets its own AI agent, and one technician looks after all of them</title>
-<desc id="d">Cells of customer PCs, a bakery, a clinic, a cafe, a pharmacy and fourteen more, each with its own AI agent at work. A cell's edge traces round while its agent works and the cell turns green when the fix lands. In the middle cell sits the one technician. Now and then a cell turns blue and the middle cell lights up with it: the technician is asked to approve an action the team's rules hold. A faint outer ring of empty cells stands for more customers.</desc>
+<desc id="d">Cells of customer PCs, a bakery, a clinic, a cafe, a pharmacy and fourteen more, each with its own AI agent at work. A working cell shows a small monitor and a line tracing round inside its edge; when the fix lands the cell turns green and shows a tick. The technician sits in the middle cell. Now and then a cell beside the middle shows a key and turns blue to ask for an approval the team's rules hold, the middle cell turns blue with it, and the cell goes straight on to fixed. A faint outer ring of empty cells stands for more customers.</desc>
 <defs>
 <clipPath id="frame"><rect width="1280" height="640" rx="22"/></clipPath>
 <style>
@@ -11,199 +11,252 @@
 .disp { font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-weight: 600; }
 .body { font-family: 'Atkinson Next', 'Segoe UI', system-ui, sans-serif; }
 .word { font-size: 68px; fill: #111827; letter-spacing: .5px; }
-.lede { font-size: 31px; fill: #4B5565; }
+.lede { font-size: 36px; fill: #4B5565; }
 .strong { font-weight: 700; fill: #2346D6; }
 .ghost { fill: none; stroke: #C9D0DC; stroke-width: 1.5; stroke-dasharray: 4 6; }
-.cell { fill: #FFFFFF; stroke: #D8DDE6; stroke-width: 1.5; }
+.cell { fill: #FFFFFF; stroke: #C2C9D6; stroke-width: 1.5; }
 .done { fill: #DCF2E8; stroke: #0E8457; stroke-width: 3; }
-.edge { fill: none; stroke: #2F5BFF; stroke-width: 4; stroke-linejoin: round; }
+.edge { fill: none; stroke: #2F5BFF; stroke-width: 2.75; stroke-linejoin: round; stroke-linecap: round; }
+.edge.a { animation-timing-function: linear; }
+.track { fill: none; stroke: #2F5BFF; stroke-opacity: .18; stroke-width: 2.75; }
+.mon { fill: none; stroke: #6B7280; stroke-width: 2.2; stroke-linecap: round; }
+.onlive .mon, .onlive { fill: none; stroke: #FFFFFF; stroke-width: 2.2; stroke-linecap: round; }
+g.onlive circle, g.onlive path { stroke-width: 3.5; }
 .tick { fill: none; stroke: #0E8457; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
 .asking { fill: #2F5BFF; stroke: #2F5BFF; stroke-width: 3; }
-.name { font-size: 22px; fill: #111827; }
-.onlive { fill: #FFFFFF; }
-.youring { fill: none; stroke: #2F5BFF; stroke-width: 7; stroke-linejoin: round; }
-.you { fill: #16213D; }
-.youglyph { fill: none; stroke: #FFFFFF; stroke-width: 3.5; stroke-linecap: round; }
-.youname { font-size: 22px; fill: #FFFFFF; }
-.a { animation-iteration-count: infinite; animation-timing-function: linear; animation-fill-mode: both; }
-@keyframes trace { 0% { stroke-dashoffset: 345; opacity: 1; } 72% { stroke-dashoffset: 0; opacity: 1; } 73%, 100% { stroke-dashoffset: 0; opacity: 0; } }
-@keyframes fixed { 0%, 72% { opacity: 0; } 73%, 94% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes ask { 0%, 38% { opacity: 0; } 39%, 54% { opacity: 1; } 55%, 100% { opacity: 0; } }
-.t0 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 11s; animation-delay: -2.0s; }
+.name { font-size: 23px; fill: #111827; }
+.onlivet { fill: #FFFFFF; stroke: none; }
+.you { fill: #D6DFFF; stroke: #2F5BFF; stroke-width: 3.5; }
+.youglyph { fill: none; stroke: #2F5BFF; stroke-width: 3.5; stroke-linecap: round; }
+.youname { font-size: 24px; font-weight: 700; fill: #2346D6; }
+.a { animation-iteration-count: infinite; animation-timing-function: ease-in-out; animation-fill-mode: both; }
+@keyframes trace { 0% { stroke-dashoffset: 309; opacity: 0; } 3% { opacity: 1; } 66% { stroke-dashoffset: 0; opacity: 1; } 69%, 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes traceask { 0% { stroke-dashoffset: 309; opacity: 0; } 3% { opacity: 1; } 52% { stroke-dashoffset: 93; opacity: 1; } 53%, 100% { stroke-dashoffset: 93; opacity: 0; } }
+@keyframes working { 0%, 69% { opacity: 1; } 70.5%, 93% { opacity: 0; } 95.5%, 100% { opacity: 1; } }
+@keyframes fixed { 0%, 70.5% { opacity: 0; } 73%, 93% { opacity: 1; } 95.5%, 100% { opacity: 0; } }
+@keyframes ask { 0%, 52% { opacity: 0; } 54%, 70% { opacity: 1; } 72.5%, 100% { opacity: 0; } }
+.t0 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 11s; animation-delay: -2.0s; }
 .f0 { opacity: 1; animation-name: fixed; animation-duration: 11s; animation-delay: -2.0s; }
-.t1 { stroke-dasharray: 345; stroke-dashoffset: 190; opacity: 1; animation-name: trace; animation-duration: 13s; animation-delay: -7.5s; }
-.f1 { opacity: 0; animation-name: fixed; animation-duration: 13s; animation-delay: -7.5s; }
-.t2 { stroke-dasharray: 345; stroke-dashoffset: 155; opacity: 1; animation-name: trace; animation-duration: 10s; animation-delay: -4.0s; }
+.m0 { opacity: 0; animation-name: working; animation-duration: 11s; animation-delay: -2.0s; }
+.t1 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 1; animation-name: traceask; animation-duration: 12s; animation-delay: -4.0s; }
+.f1 { opacity: 0; animation-name: fixed; animation-duration: 12s; animation-delay: -4.0s; }
+.m1 { opacity: 1; animation-name: working; animation-duration: 12s; animation-delay: -4.0s; }
+.q1 { opacity: 1; animation-name: ask; animation-duration: 12s; animation-delay: -4.0s; }
+.t2 { stroke-dasharray: 309; stroke-dashoffset: 139; opacity: 1; animation-name: trace; animation-duration: 10s; animation-delay: -4.0s; }
 .f2 { opacity: 0; animation-name: fixed; animation-duration: 10s; animation-delay: -4.0s; }
-.t3 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 14s; animation-delay: -10.5s; }
+.m2 { opacity: 1; animation-name: working; animation-duration: 10s; animation-delay: -4.0s; }
+.t3 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 14s; animation-delay: -10.5s; }
 .f3 { opacity: 1; animation-name: fixed; animation-duration: 14s; animation-delay: -10.5s; }
-.t4 { stroke-dasharray: 345; stroke-dashoffset: 241; opacity: 1; animation-name: trace; animation-duration: 12s; animation-delay: -1.0s; }
-.f4 { opacity: 0; animation-name: fixed; animation-duration: 12s; animation-delay: -1.0s; }
-.t5 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 15s; animation-delay: -12.0s; }
+.m3 { opacity: 0; animation-name: working; animation-duration: 14s; animation-delay: -10.5s; }
+.t4 { stroke-dasharray: 309; stroke-dashoffset: 216; opacity: 1; animation-name: traceask; animation-duration: 12s; animation-delay: -10.0s; }
+.f4 { opacity: 0; animation-name: fixed; animation-duration: 12s; animation-delay: -10.0s; }
+.m4 { opacity: 1; animation-name: working; animation-duration: 12s; animation-delay: -10.0s; }
+.q4 { opacity: 0; animation-name: ask; animation-duration: 12s; animation-delay: -10.0s; }
+.t5 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 15s; animation-delay: -12.0s; }
 .f5 { opacity: 1; animation-name: fixed; animation-duration: 15s; animation-delay: -12.0s; }
-.t6 { stroke-dasharray: 345; stroke-dashoffset: 86; opacity: 1; animation-name: trace; animation-duration: 12s; animation-delay: -5.5s; }
+.m5 { opacity: 0; animation-name: working; animation-duration: 15s; animation-delay: -12.0s; }
+.t6 { stroke-dasharray: 309; stroke-dashoffset: 77; opacity: 1; animation-name: trace; animation-duration: 12s; animation-delay: -5.5s; }
 .f6 { opacity: 0; animation-name: fixed; animation-duration: 12s; animation-delay: -5.5s; }
-.t7 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 1; animation-name: trace; animation-duration: 12s; animation-delay: -7.0s; }
-.f7 { opacity: 0; animation-name: fixed; animation-duration: 12s; animation-delay: -7.0s; }
-.q7 { opacity: 1; animation-name: ask; animation-duration: 12s; animation-delay: -7.0s; }
-.s7 { opacity: 1; animation-name: ask; animation-duration: 12s; animation-delay: -7.0s; }
-.t8 { stroke-dasharray: 345; stroke-dashoffset: 207; opacity: 1; animation-name: trace; animation-duration: 14s; animation-delay: -3.0s; }
+.m6 { opacity: 1; animation-name: working; animation-duration: 12s; animation-delay: -5.5s; }
+.t7 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 12s; animation-delay: -7.4s; }
+.f7 { opacity: 1; animation-name: fixed; animation-duration: 12s; animation-delay: -7.4s; }
+.m7 { opacity: 0; animation-name: working; animation-duration: 12s; animation-delay: -7.4s; }
+.t8 { stroke-dasharray: 309; stroke-dashoffset: 185; opacity: 1; animation-name: trace; animation-duration: 14s; animation-delay: -3.0s; }
 .f8 { opacity: 0; animation-name: fixed; animation-duration: 14s; animation-delay: -3.0s; }
-.t9 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 11s; animation-delay: -9.5s; }
+.m8 { opacity: 1; animation-name: working; animation-duration: 14s; animation-delay: -3.0s; }
+.t9 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 11s; animation-delay: -9.5s; }
 .f9 { opacity: 1; animation-name: fixed; animation-duration: 11s; animation-delay: -9.5s; }
-.t10 { stroke-dasharray: 345; stroke-dashoffset: 121; opacity: 1; animation-name: trace; animation-duration: 13s; animation-delay: -0.5s; }
+.m9 { opacity: 0; animation-name: working; animation-duration: 11s; animation-delay: -9.5s; }
+.t10 { stroke-dasharray: 309; stroke-dashoffset: 108; opacity: 1; animation-name: trace; animation-duration: 13s; animation-delay: -0.5s; }
 .f10 { opacity: 0; animation-name: fixed; animation-duration: 13s; animation-delay: -0.5s; }
-.t11 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 15s; animation-delay: -6.0s; }
-.f11 { opacity: 1; animation-name: fixed; animation-duration: 15s; animation-delay: -6.0s; }
-.q11 { opacity: 0; animation-name: ask; animation-duration: 15s; animation-delay: -6.0s; }
-.s11 { opacity: 0; animation-name: ask; animation-duration: 15s; animation-delay: -6.0s; }
-.t12 { stroke-dasharray: 345; stroke-dashoffset: 276; opacity: 1; animation-name: trace; animation-duration: 12s; animation-delay: -11.0s; }
+.m10 { opacity: 1; animation-name: working; animation-duration: 13s; animation-delay: -0.5s; }
+.t11 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 15s; animation-delay: -2.0s; }
+.f11 { opacity: 1; animation-name: fixed; animation-duration: 15s; animation-delay: -2.0s; }
+.m11 { opacity: 0; animation-name: working; animation-duration: 15s; animation-delay: -2.0s; }
+.t12 { stroke-dasharray: 309; stroke-dashoffset: 247; opacity: 1; animation-name: trace; animation-duration: 12s; animation-delay: -11.0s; }
 .f12 { opacity: 0; animation-name: fixed; animation-duration: 12s; animation-delay: -11.0s; }
-.t13 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 10s; animation-delay: -2.5s; }
+.m12 { opacity: 1; animation-name: working; animation-duration: 12s; animation-delay: -11.0s; }
+.t13 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 10s; animation-delay: -2.5s; }
 .f13 { opacity: 1; animation-name: fixed; animation-duration: 10s; animation-delay: -2.5s; }
-.t14 { stroke-dasharray: 345; stroke-dashoffset: 172; opacity: 1; animation-name: trace; animation-duration: 14s; animation-delay: -7.0s; }
+.m13 { opacity: 0; animation-name: working; animation-duration: 10s; animation-delay: -2.5s; }
+.t14 { stroke-dasharray: 309; stroke-dashoffset: 154; opacity: 1; animation-name: trace; animation-duration: 14s; animation-delay: -7.0s; }
 .f14 { opacity: 0; animation-name: fixed; animation-duration: 14s; animation-delay: -7.0s; }
-.t15 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 11s; animation-delay: -0.5s; }
-.f15 { opacity: 1; animation-name: fixed; animation-duration: 11s; animation-delay: -0.5s; }
-.q15 { opacity: 0; animation-name: ask; animation-duration: 11s; animation-delay: -0.5s; }
-.s15 { opacity: 0; animation-name: ask; animation-duration: 11s; animation-delay: -0.5s; }
-.t16 { stroke-dasharray: 345; stroke-dashoffset: 52; opacity: 1; animation-name: trace; animation-duration: 13s; animation-delay: -9.0s; }
+.m14 { opacity: 1; animation-name: working; animation-duration: 14s; animation-delay: -7.0s; }
+.t15 { stroke-dasharray: 309; stroke-dashoffset: 124; opacity: 1; animation-name: trace; animation-duration: 11s; animation-delay: -9.0s; }
+.f15 { opacity: 0; animation-name: fixed; animation-duration: 11s; animation-delay: -9.0s; }
+.m15 { opacity: 1; animation-name: working; animation-duration: 11s; animation-delay: -9.0s; }
+.t16 { stroke-dasharray: 309; stroke-dashoffset: 46; opacity: 1; animation-name: trace; animation-duration: 13s; animation-delay: -9.0s; }
 .f16 { opacity: 0; animation-name: fixed; animation-duration: 13s; animation-delay: -9.0s; }
-.t17 { stroke-dasharray: 345; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 12s; animation-delay: -1.5s; }
+.m16 { opacity: 1; animation-name: working; animation-duration: 13s; animation-delay: -9.0s; }
+.t17 { stroke-dasharray: 309; stroke-dashoffset: 0; opacity: 0; animation-name: trace; animation-duration: 12s; animation-delay: -1.5s; }
 .f17 { opacity: 1; animation-name: fixed; animation-duration: 12s; animation-delay: -1.5s; }
+.m17 { opacity: 0; animation-name: working; animation-duration: 12s; animation-delay: -1.5s; }
 @media (prefers-reduced-motion: reduce) { .a { animation: none; } }
 </style>
 </defs>
 
 <rect width="1280" height="640" rx="22" fill="#F6F7FA"/>
 <g clip-path="url(#frame)">
-<path d="M588.2 264.5 L638.0 293.2 L638.0 350.8 L588.2 379.5 L538.4 350.8 L538.4 293.2 Z" class="ghost"/>
-<path d="M640.2 354.5 L690.0 383.2 L690.0 440.8 L640.2 469.5 L590.4 440.8 L590.4 383.2 Z" class="ghost"/>
-<path d="M692.2 444.5 L742.0 473.2 L742.0 530.8 L692.2 559.5 L642.4 530.8 L642.4 473.2 Z" class="ghost"/>
-<path d="M744.1 534.5 L793.9 563.2 L793.9 620.8 L744.1 649.5 L694.3 620.8 L694.3 563.2 Z" class="ghost"/>
-<path d="M640.2 174.5 L690.0 203.2 L690.0 260.8 L640.2 289.5 L590.4 260.8 L590.4 203.2 Z" class="ghost"/>
-<path d="M848.0 534.5 L897.8 563.2 L897.8 620.8 L848.0 649.5 L798.2 620.8 L798.2 563.2 Z" class="ghost"/>
-<path d="M692.2 84.5 L742.0 113.2 L742.0 170.8 L692.2 199.5 L642.4 170.8 L642.4 113.2 Z" class="ghost"/>
-<path d="M952.0 534.5 L1001.8 563.2 L1001.8 620.8 L952.0 649.5 L902.2 620.8 L902.2 563.2 Z" class="ghost"/>
-<path d="M744.1 -5.5 L793.9 23.3 L793.9 80.8 L744.1 109.5 L694.3 80.8 L694.3 23.2 Z" class="ghost"/>
-<path d="M1055.9 534.5 L1105.7 563.2 L1105.7 620.8 L1055.9 649.5 L1006.1 620.8 L1006.1 563.2 Z" class="ghost"/>
-<path d="M848.0 -5.5 L897.8 23.3 L897.8 80.8 L848.0 109.5 L798.2 80.8 L798.2 23.2 Z" class="ghost"/>
-<path d="M1107.8 444.5 L1157.6 473.2 L1157.6 530.8 L1107.8 559.5 L1058.0 530.8 L1058.0 473.2 Z" class="ghost"/>
-<path d="M952.0 -5.5 L1001.8 23.3 L1001.8 80.8 L952.0 109.5 L902.2 80.8 L902.2 23.2 Z" class="ghost"/>
-<path d="M1159.8 354.5 L1209.6 383.2 L1209.6 440.8 L1159.8 469.5 L1110.0 440.8 L1110.0 383.2 Z" class="ghost"/>
-<path d="M1055.9 -5.5 L1105.7 23.3 L1105.7 80.8 L1055.9 109.5 L1006.1 80.8 L1006.1 23.2 Z" class="ghost"/>
-<path d="M1107.8 84.5 L1157.6 113.2 L1157.6 170.8 L1107.8 199.5 L1058.0 170.8 L1058.0 113.2 Z" class="ghost"/>
-<path d="M1159.8 174.5 L1209.6 203.2 L1209.6 260.8 L1159.8 289.5 L1110.0 260.8 L1110.0 203.2 Z" class="ghost"/>
-<path d="M1211.8 264.5 L1261.6 293.2 L1261.6 350.8 L1211.8 379.5 L1162.0 350.8 L1162.0 293.2 Z" class="ghost"/>
-<path d="M952.0 174.5 L1001.8 203.2 L1001.8 260.8 L952.0 289.5 L902.2 260.8 L902.2 203.2 Z" class="cell"/>
-<path d="M952.0 174.5 L1001.8 203.2 L1001.8 260.8 L952.0 289.5 L902.2 260.8 L902.2 203.2 Z" class="done f0 a"/>
-<path d="M952.0 174.5 L1001.8 203.2 L1001.8 260.8 L952.0 289.5 L902.2 260.8 L902.2 203.2 Z" class="edge t0 a"/>
-<path d="M1003.9 264.5 L1053.7 293.2 L1053.7 350.8 L1003.9 379.5 L954.1 350.8 L954.1 293.2 Z" class="cell"/>
-<path d="M1003.9 264.5 L1053.7 293.2 L1053.7 350.8 L1003.9 379.5 L954.1 350.8 L954.1 293.2 Z" class="done f1 a"/>
-<path d="M1003.9 264.5 L1053.7 293.2 L1053.7 350.8 L1003.9 379.5 L954.1 350.8 L954.1 293.2 Z" class="edge t1 a"/>
-<path d="M952.0 354.5 L1001.8 383.2 L1001.8 440.8 L952.0 469.5 L902.2 440.8 L902.2 383.2 Z" class="cell"/>
-<path d="M952.0 354.5 L1001.8 383.2 L1001.8 440.8 L952.0 469.5 L902.2 440.8 L902.2 383.2 Z" class="done f2 a"/>
-<path d="M952.0 354.5 L1001.8 383.2 L1001.8 440.8 L952.0 469.5 L902.2 440.8 L902.2 383.2 Z" class="edge t2 a"/>
-<path d="M848.0 354.5 L897.8 383.2 L897.8 440.8 L848.0 469.5 L798.2 440.8 L798.2 383.2 Z" class="cell"/>
-<path d="M848.0 354.5 L897.8 383.2 L897.8 440.8 L848.0 469.5 L798.2 440.8 L798.2 383.2 Z" class="done f3 a"/>
-<path d="M848.0 354.5 L897.8 383.2 L897.8 440.8 L848.0 469.5 L798.2 440.8 L798.2 383.2 Z" class="edge t3 a"/>
-<path d="M796.1 264.5 L845.9 293.2 L845.9 350.8 L796.1 379.5 L746.3 350.8 L746.3 293.2 Z" class="cell"/>
-<path d="M796.1 264.5 L845.9 293.2 L845.9 350.8 L796.1 379.5 L746.3 350.8 L746.3 293.2 Z" class="done f4 a"/>
-<path d="M796.1 264.5 L845.9 293.2 L845.9 350.8 L796.1 379.5 L746.3 350.8 L746.3 293.2 Z" class="edge t4 a"/>
-<path d="M848.0 174.5 L897.8 203.2 L897.8 260.8 L848.0 289.5 L798.2 260.8 L798.2 203.2 Z" class="cell"/>
-<path d="M848.0 174.5 L897.8 203.2 L897.8 260.8 L848.0 289.5 L798.2 260.8 L798.2 203.2 Z" class="done f5 a"/>
-<path d="M848.0 174.5 L897.8 203.2 L897.8 260.8 L848.0 289.5 L798.2 260.8 L798.2 203.2 Z" class="edge t5 a"/>
-<path d="M1003.9 84.5 L1053.7 113.2 L1053.7 170.8 L1003.9 199.5 L954.1 170.8 L954.1 113.2 Z" class="cell"/>
-<path d="M1003.9 84.5 L1053.7 113.2 L1053.7 170.8 L1003.9 199.5 L954.1 170.8 L954.1 113.2 Z" class="done f6 a"/>
-<path d="M1003.9 84.5 L1053.7 113.2 L1053.7 170.8 L1003.9 199.5 L954.1 170.8 L954.1 113.2 Z" class="edge t6 a"/>
-<path d="M1055.9 174.5 L1105.7 203.2 L1105.7 260.8 L1055.9 289.5 L1006.1 260.8 L1006.1 203.2 Z" class="cell"/>
-<path d="M1055.9 174.5 L1105.7 203.2 L1105.7 260.8 L1055.9 289.5 L1006.1 260.8 L1006.1 203.2 Z" class="done f7 a"/>
-<path d="M1055.9 174.5 L1105.7 203.2 L1105.7 260.8 L1055.9 289.5 L1006.1 260.8 L1006.1 203.2 Z" class="edge t7 a"/>
-<path d="M1107.8 264.5 L1157.6 293.2 L1157.6 350.8 L1107.8 379.5 L1058.0 350.8 L1058.0 293.2 Z" class="cell"/>
-<path d="M1107.8 264.5 L1157.6 293.2 L1157.6 350.8 L1107.8 379.5 L1058.0 350.8 L1058.0 293.2 Z" class="done f8 a"/>
-<path d="M1107.8 264.5 L1157.6 293.2 L1157.6 350.8 L1107.8 379.5 L1058.0 350.8 L1058.0 293.2 Z" class="edge t8 a"/>
-<path d="M1055.9 354.5 L1105.7 383.2 L1105.7 440.8 L1055.9 469.5 L1006.1 440.8 L1006.1 383.2 Z" class="cell"/>
-<path d="M1055.9 354.5 L1105.7 383.2 L1105.7 440.8 L1055.9 469.5 L1006.1 440.8 L1006.1 383.2 Z" class="done f9 a"/>
-<path d="M1055.9 354.5 L1105.7 383.2 L1105.7 440.8 L1055.9 469.5 L1006.1 440.8 L1006.1 383.2 Z" class="edge t9 a"/>
-<path d="M1003.9 444.5 L1053.7 473.2 L1053.7 530.8 L1003.9 559.5 L954.1 530.8 L954.1 473.2 Z" class="cell"/>
-<path d="M1003.9 444.5 L1053.7 473.2 L1053.7 530.8 L1003.9 559.5 L954.1 530.8 L954.1 473.2 Z" class="done f10 a"/>
-<path d="M1003.9 444.5 L1053.7 473.2 L1053.7 530.8 L1003.9 559.5 L954.1 530.8 L954.1 473.2 Z" class="edge t10 a"/>
-<path d="M900.0 444.5 L949.8 473.2 L949.8 530.8 L900.0 559.5 L850.2 530.8 L850.2 473.2 Z" class="cell"/>
-<path d="M900.0 444.5 L949.8 473.2 L949.8 530.8 L900.0 559.5 L850.2 530.8 L850.2 473.2 Z" class="done f11 a"/>
-<path d="M900.0 444.5 L949.8 473.2 L949.8 530.8 L900.0 559.5 L850.2 530.8 L850.2 473.2 Z" class="edge t11 a"/>
-<path d="M796.1 444.5 L845.9 473.2 L845.9 530.8 L796.1 559.5 L746.3 530.8 L746.3 473.2 Z" class="cell"/>
-<path d="M796.1 444.5 L845.9 473.2 L845.9 530.8 L796.1 559.5 L746.3 530.8 L746.3 473.2 Z" class="done f12 a"/>
-<path d="M796.1 444.5 L845.9 473.2 L845.9 530.8 L796.1 559.5 L746.3 530.8 L746.3 473.2 Z" class="edge t12 a"/>
-<path d="M744.1 354.5 L793.9 383.2 L793.9 440.8 L744.1 469.5 L694.3 440.8 L694.3 383.2 Z" class="cell"/>
-<path d="M744.1 354.5 L793.9 383.2 L793.9 440.8 L744.1 469.5 L694.3 440.8 L694.3 383.2 Z" class="done f13 a"/>
-<path d="M744.1 354.5 L793.9 383.2 L793.9 440.8 L744.1 469.5 L694.3 440.8 L694.3 383.2 Z" class="edge t13 a"/>
-<path d="M692.2 264.5 L742.0 293.2 L742.0 350.8 L692.2 379.5 L642.4 350.8 L642.4 293.2 Z" class="cell"/>
-<path d="M692.2 264.5 L742.0 293.2 L742.0 350.8 L692.2 379.5 L642.4 350.8 L642.4 293.2 Z" class="done f14 a"/>
-<path d="M692.2 264.5 L742.0 293.2 L742.0 350.8 L692.2 379.5 L642.4 350.8 L642.4 293.2 Z" class="edge t14 a"/>
-<path d="M744.1 174.5 L793.9 203.2 L793.9 260.8 L744.1 289.5 L694.3 260.8 L694.3 203.2 Z" class="cell"/>
-<path d="M744.1 174.5 L793.9 203.2 L793.9 260.8 L744.1 289.5 L694.3 260.8 L694.3 203.2 Z" class="done f15 a"/>
-<path d="M744.1 174.5 L793.9 203.2 L793.9 260.8 L744.1 289.5 L694.3 260.8 L694.3 203.2 Z" class="edge t15 a"/>
-<path d="M796.1 84.5 L845.9 113.2 L845.9 170.8 L796.1 199.5 L746.3 170.8 L746.3 113.2 Z" class="cell"/>
-<path d="M796.1 84.5 L845.9 113.2 L845.9 170.8 L796.1 199.5 L746.3 170.8 L746.3 113.2 Z" class="done f16 a"/>
-<path d="M796.1 84.5 L845.9 113.2 L845.9 170.8 L796.1 199.5 L746.3 170.8 L746.3 113.2 Z" class="edge t16 a"/>
-<path d="M900.0 84.5 L949.8 113.2 L949.8 170.8 L900.0 199.5 L850.2 170.8 L850.2 113.2 Z" class="cell"/>
-<path d="M900.0 84.5 L949.8 113.2 L949.8 170.8 L900.0 199.5 L850.2 170.8 L850.2 113.2 Z" class="done f17 a"/>
-<path d="M900.0 84.5 L949.8 113.2 L949.8 170.8 L900.0 199.5 L850.2 170.8 L850.2 113.2 Z" class="edge t17 a"/>
-<path d="M944.0 212.0l6 6 11-12" class="tick f0 a"/>
-<text x="952.0" y="247.0" class="disp name" text-anchor="middle">Bakery</text>
-<path d="M995.9 302.0l6 6 11-12" class="tick f1 a"/>
-<text x="1003.9" y="337.0" class="disp name" text-anchor="middle">Clinic</text>
-<path d="M944.0 392.0l6 6 11-12" class="tick f2 a"/>
-<text x="952.0" y="427.0" class="disp name" text-anchor="middle">Café</text>
-<path d="M840.0 392.0l6 6 11-12" class="tick f3 a"/>
-<text x="848.0" y="427.0" class="disp name" text-anchor="middle">Pharmacy</text>
-<path d="M788.1 302.0l6 6 11-12" class="tick f4 a"/>
-<text x="796.1" y="337.0" class="disp name" text-anchor="middle">Salon</text>
-<path d="M840.0 212.0l6 6 11-12" class="tick f5 a"/>
-<text x="848.0" y="247.0" class="disp name" text-anchor="middle">Garage</text>
-<path d="M995.9 122.0l6 6 11-12" class="tick f6 a"/>
-<text x="1003.9" y="157.0" class="disp name" text-anchor="middle">Hotel</text>
-<path d="M1047.9 212.0l6 6 11-12" class="tick f7 a"/>
-<text x="1055.9" y="247.0" class="disp name" text-anchor="middle">Florist</text>
-<g class="q7 a"><path d="M1055.9 174.5 L1105.7 203.2 L1105.7 260.8 L1055.9 289.5 L1006.1 260.8 L1006.1 203.2 Z" class="asking"/><text x="1055.9" y="247.0" class="disp name onlive" text-anchor="middle">Florist</text></g>
-<path d="M1099.8 302.0l6 6 11-12" class="tick f8 a"/>
-<text x="1107.8" y="337.0" class="disp name" text-anchor="middle">Gym</text>
-<path d="M1047.9 392.0l6 6 11-12" class="tick f9 a"/>
-<text x="1055.9" y="427.0" class="disp name" text-anchor="middle">Dental</text>
-<path d="M995.9 482.0l6 6 11-12" class="tick f10 a"/>
-<text x="1003.9" y="517.0" class="disp name" text-anchor="middle">Bistro</text>
-<path d="M892.0 482.0l6 6 11-12" class="tick f11 a"/>
-<text x="900.0" y="517.0" class="disp name" text-anchor="middle">Optician</text>
-<g class="q11 a"><path d="M900.0 444.5 L949.8 473.2 L949.8 530.8 L900.0 559.5 L850.2 530.8 L850.2 473.2 Z" class="asking"/><text x="900.0" y="517.0" class="disp name onlive" text-anchor="middle">Optician</text></g>
-<path d="M788.1 482.0l6 6 11-12" class="tick f12 a"/>
-<text x="796.1" y="517.0" class="disp name" text-anchor="middle">Kiosk</text>
-<path d="M736.1 392.0l6 6 11-12" class="tick f13 a"/>
-<text x="744.1" y="427.0" class="disp name" text-anchor="middle">Market</text>
-<path d="M684.2 302.0l6 6 11-12" class="tick f14 a"/>
-<text x="692.2" y="337.0" class="disp name" text-anchor="middle">Studio</text>
-<path d="M736.1 212.0l6 6 11-12" class="tick f15 a"/>
-<text x="744.1" y="247.0" class="disp name" text-anchor="middle">Bookshop</text>
-<g class="q15 a"><path d="M744.1 174.5 L793.9 203.2 L793.9 260.8 L744.1 289.5 L694.3 260.8 L694.3 203.2 Z" class="asking"/><text x="744.1" y="247.0" class="disp name onlive" text-anchor="middle">Bookshop</text></g>
-<path d="M788.1 122.0l6 6 11-12" class="tick f16 a"/>
-<text x="796.1" y="157.0" class="disp name" text-anchor="middle">Pizzeria</text>
-<path d="M892.0 122.0l6 6 11-12" class="tick f17 a"/>
-<text x="900.0" y="157.0" class="disp name" text-anchor="middle">Hostel</text>
-<path d="M900.0 264.5 L949.8 293.2 L949.8 350.8 L900.0 379.5 L850.2 350.8 L850.2 293.2 Z" class="you"/>
-<path d="M900.0 267.5 L947.2 294.8 L947.2 349.2 L900.0 376.5 L852.8 349.2 L852.8 294.8 Z" class="youring s7 a"/>
-<path d="M900.0 267.5 L947.2 294.8 L947.2 349.2 L900.0 376.5 L852.8 349.2 L852.8 294.8 Z" class="youring s11 a"/>
-<path d="M900.0 267.5 L947.2 294.8 L947.2 349.2 L900.0 376.5 L852.8 349.2 L852.8 294.8 Z" class="youring s15 a"/>
-<circle cx="900" cy="305" r="9" class="youglyph"/>
-<path d="M885 330a15 13 0 0 1 30 0" class="youglyph"/>
-<text x="900" y="354" class="disp youname" text-anchor="middle">You</text>
+<path d="M618.2 264.5 L668.0 293.2 L668.0 350.8 L618.2 379.5 L568.4 350.8 L568.4 293.2 Z" class="ghost"/>
+<path d="M670.2 354.5 L720.0 383.2 L720.0 440.8 L670.2 469.5 L620.4 440.8 L620.4 383.2 Z" class="ghost"/>
+<path d="M722.2 444.5 L772.0 473.2 L772.0 530.8 L722.2 559.5 L672.4 530.8 L672.4 473.2 Z" class="ghost"/>
+<path d="M774.1 534.5 L823.9 563.2 L823.9 620.8 L774.1 649.5 L724.3 620.8 L724.3 563.2 Z" class="ghost"/>
+<path d="M670.2 174.5 L720.0 203.2 L720.0 260.8 L670.2 289.5 L620.4 260.8 L620.4 203.2 Z" class="ghost"/>
+<path d="M878.0 534.5 L927.8 563.2 L927.8 620.8 L878.0 649.5 L828.2 620.8 L828.2 563.2 Z" class="ghost"/>
+<path d="M722.2 84.5 L772.0 113.2 L772.0 170.8 L722.2 199.5 L672.4 170.8 L672.4 113.2 Z" class="ghost"/>
+<path d="M982.0 534.5 L1031.8 563.2 L1031.8 620.8 L982.0 649.5 L932.2 620.8 L932.2 563.2 Z" class="ghost"/>
+<path d="M774.1 -5.5 L823.9 23.3 L823.9 80.8 L774.1 109.5 L724.3 80.8 L724.3 23.2 Z" class="ghost"/>
+<path d="M1085.9 534.5 L1135.7 563.2 L1135.7 620.8 L1085.9 649.5 L1036.1 620.8 L1036.1 563.2 Z" class="ghost"/>
+<path d="M878.0 -5.5 L927.8 23.3 L927.8 80.8 L878.0 109.5 L828.2 80.8 L828.2 23.2 Z" class="ghost"/>
+<path d="M1137.8 444.5 L1187.6 473.2 L1187.6 530.8 L1137.8 559.5 L1088.0 530.8 L1088.0 473.2 Z" class="ghost"/>
+<path d="M982.0 -5.5 L1031.8 23.3 L1031.8 80.8 L982.0 109.5 L932.2 80.8 L932.2 23.2 Z" class="ghost"/>
+<path d="M1189.8 354.5 L1239.6 383.2 L1239.6 440.8 L1189.8 469.5 L1140.0 440.8 L1140.0 383.2 Z" class="ghost"/>
+<path d="M1085.9 -5.5 L1135.7 23.3 L1135.7 80.8 L1085.9 109.5 L1036.1 80.8 L1036.1 23.2 Z" class="ghost"/>
+<path d="M1137.8 84.5 L1187.6 113.2 L1187.6 170.8 L1137.8 199.5 L1088.0 170.8 L1088.0 113.2 Z" class="ghost"/>
+<path d="M1189.8 174.5 L1239.6 203.2 L1239.6 260.8 L1189.8 289.5 L1140.0 260.8 L1140.0 203.2 Z" class="ghost"/>
+<path d="M1241.8 264.5 L1291.6 293.2 L1291.6 350.8 L1241.8 379.5 L1192.0 350.8 L1192.0 293.2 Z" class="ghost"/>
+<path d="M982.0 174.5 L1031.8 203.2 L1031.8 260.8 L982.0 289.5 L932.2 260.8 L932.2 203.2 Z" class="cell"/>
+<path d="M982.0 174.5 L1031.8 203.2 L1031.8 260.8 L982.0 289.5 L932.2 260.8 L932.2 203.2 Z" class="done f0 a"/>
+<path d="M982.0 180.5 L1026.6 206.2 L1026.6 257.8 L982.0 283.5 L937.4 257.8 L937.4 206.2 Z" class="track m0 a"/>
+<path d="M982.0 180.5 L1026.6 206.2 L1026.6 257.8 L982.0 283.5 L937.4 257.8 L937.4 206.2 Z" class="edge t0 a"/>
+<path d="M1033.9 264.5 L1083.7 293.2 L1083.7 350.8 L1033.9 379.5 L984.1 350.8 L984.1 293.2 Z" class="cell"/>
+<path d="M1033.9 264.5 L1083.7 293.2 L1083.7 350.8 L1033.9 379.5 L984.1 350.8 L984.1 293.2 Z" class="done f1 a"/>
+<path d="M1033.9 270.5 L1078.5 296.2 L1078.5 347.8 L1033.9 373.5 L989.3 347.8 L989.3 296.2 Z" class="track m1 a"/>
+<path d="M1033.9 270.5 L1078.5 296.2 L1078.5 347.8 L1033.9 373.5 L989.3 347.8 L989.3 296.2 Z" class="edge t1 a"/>
+<path d="M982.0 354.5 L1031.8 383.2 L1031.8 440.8 L982.0 469.5 L932.2 440.8 L932.2 383.2 Z" class="cell"/>
+<path d="M982.0 354.5 L1031.8 383.2 L1031.8 440.8 L982.0 469.5 L932.2 440.8 L932.2 383.2 Z" class="done f2 a"/>
+<path d="M982.0 360.5 L1026.6 386.2 L1026.6 437.8 L982.0 463.5 L937.4 437.8 L937.4 386.2 Z" class="track m2 a"/>
+<path d="M982.0 360.5 L1026.6 386.2 L1026.6 437.8 L982.0 463.5 L937.4 437.8 L937.4 386.2 Z" class="edge t2 a"/>
+<path d="M878.0 354.5 L927.8 383.2 L927.8 440.8 L878.0 469.5 L828.2 440.8 L828.2 383.2 Z" class="cell"/>
+<path d="M878.0 354.5 L927.8 383.2 L927.8 440.8 L878.0 469.5 L828.2 440.8 L828.2 383.2 Z" class="done f3 a"/>
+<path d="M878.0 360.5 L922.6 386.2 L922.6 437.8 L878.0 463.5 L833.4 437.8 L833.4 386.2 Z" class="track m3 a"/>
+<path d="M878.0 360.5 L922.6 386.2 L922.6 437.8 L878.0 463.5 L833.4 437.8 L833.4 386.2 Z" class="edge t3 a"/>
+<path d="M826.1 264.5 L875.9 293.2 L875.9 350.8 L826.1 379.5 L776.3 350.8 L776.3 293.2 Z" class="cell"/>
+<path d="M826.1 264.5 L875.9 293.2 L875.9 350.8 L826.1 379.5 L776.3 350.8 L776.3 293.2 Z" class="done f4 a"/>
+<path d="M826.1 270.5 L870.7 296.2 L870.7 347.8 L826.1 373.5 L781.5 347.8 L781.5 296.2 Z" class="track m4 a"/>
+<path d="M826.1 270.5 L870.7 296.2 L870.7 347.8 L826.1 373.5 L781.5 347.8 L781.5 296.2 Z" class="edge t4 a"/>
+<path d="M878.0 174.5 L927.8 203.2 L927.8 260.8 L878.0 289.5 L828.2 260.8 L828.2 203.2 Z" class="cell"/>
+<path d="M878.0 174.5 L927.8 203.2 L927.8 260.8 L878.0 289.5 L828.2 260.8 L828.2 203.2 Z" class="done f5 a"/>
+<path d="M878.0 180.5 L922.6 206.2 L922.6 257.8 L878.0 283.5 L833.4 257.8 L833.4 206.2 Z" class="track m5 a"/>
+<path d="M878.0 180.5 L922.6 206.2 L922.6 257.8 L878.0 283.5 L833.4 257.8 L833.4 206.2 Z" class="edge t5 a"/>
+<path d="M1033.9 84.5 L1083.7 113.2 L1083.7 170.8 L1033.9 199.5 L984.1 170.8 L984.1 113.2 Z" class="cell"/>
+<path d="M1033.9 84.5 L1083.7 113.2 L1083.7 170.8 L1033.9 199.5 L984.1 170.8 L984.1 113.2 Z" class="done f6 a"/>
+<path d="M1033.9 90.5 L1078.5 116.2 L1078.5 167.8 L1033.9 193.5 L989.3 167.8 L989.3 116.2 Z" class="track m6 a"/>
+<path d="M1033.9 90.5 L1078.5 116.2 L1078.5 167.8 L1033.9 193.5 L989.3 167.8 L989.3 116.2 Z" class="edge t6 a"/>
+<path d="M1085.9 174.5 L1135.7 203.2 L1135.7 260.8 L1085.9 289.5 L1036.1 260.8 L1036.1 203.2 Z" class="cell"/>
+<path d="M1085.9 174.5 L1135.7 203.2 L1135.7 260.8 L1085.9 289.5 L1036.1 260.8 L1036.1 203.2 Z" class="done f7 a"/>
+<path d="M1085.9 180.5 L1130.5 206.2 L1130.5 257.8 L1085.9 283.5 L1041.3 257.8 L1041.3 206.2 Z" class="track m7 a"/>
+<path d="M1085.9 180.5 L1130.5 206.2 L1130.5 257.8 L1085.9 283.5 L1041.3 257.8 L1041.3 206.2 Z" class="edge t7 a"/>
+<path d="M1137.8 264.5 L1187.6 293.2 L1187.6 350.8 L1137.8 379.5 L1088.0 350.8 L1088.0 293.2 Z" class="cell"/>
+<path d="M1137.8 264.5 L1187.6 293.2 L1187.6 350.8 L1137.8 379.5 L1088.0 350.8 L1088.0 293.2 Z" class="done f8 a"/>
+<path d="M1137.8 270.5 L1182.4 296.2 L1182.4 347.8 L1137.8 373.5 L1093.2 347.8 L1093.2 296.2 Z" class="track m8 a"/>
+<path d="M1137.8 270.5 L1182.4 296.2 L1182.4 347.8 L1137.8 373.5 L1093.2 347.8 L1093.2 296.2 Z" class="edge t8 a"/>
+<path d="M1085.9 354.5 L1135.7 383.2 L1135.7 440.8 L1085.9 469.5 L1036.1 440.8 L1036.1 383.2 Z" class="cell"/>
+<path d="M1085.9 354.5 L1135.7 383.2 L1135.7 440.8 L1085.9 469.5 L1036.1 440.8 L1036.1 383.2 Z" class="done f9 a"/>
+<path d="M1085.9 360.5 L1130.5 386.2 L1130.5 437.8 L1085.9 463.5 L1041.3 437.8 L1041.3 386.2 Z" class="track m9 a"/>
+<path d="M1085.9 360.5 L1130.5 386.2 L1130.5 437.8 L1085.9 463.5 L1041.3 437.8 L1041.3 386.2 Z" class="edge t9 a"/>
+<path d="M1033.9 444.5 L1083.7 473.2 L1083.7 530.8 L1033.9 559.5 L984.1 530.8 L984.1 473.2 Z" class="cell"/>
+<path d="M1033.9 444.5 L1083.7 473.2 L1083.7 530.8 L1033.9 559.5 L984.1 530.8 L984.1 473.2 Z" class="done f10 a"/>
+<path d="M1033.9 450.5 L1078.5 476.2 L1078.5 527.8 L1033.9 553.5 L989.3 527.8 L989.3 476.2 Z" class="track m10 a"/>
+<path d="M1033.9 450.5 L1078.5 476.2 L1078.5 527.8 L1033.9 553.5 L989.3 527.8 L989.3 476.2 Z" class="edge t10 a"/>
+<path d="M930.0 444.5 L979.8 473.2 L979.8 530.8 L930.0 559.5 L880.2 530.8 L880.2 473.2 Z" class="cell"/>
+<path d="M930.0 444.5 L979.8 473.2 L979.8 530.8 L930.0 559.5 L880.2 530.8 L880.2 473.2 Z" class="done f11 a"/>
+<path d="M930.0 450.5 L974.6 476.2 L974.6 527.8 L930.0 553.5 L885.4 527.8 L885.4 476.2 Z" class="track m11 a"/>
+<path d="M930.0 450.5 L974.6 476.2 L974.6 527.8 L930.0 553.5 L885.4 527.8 L885.4 476.2 Z" class="edge t11 a"/>
+<path d="M826.1 444.5 L875.9 473.2 L875.9 530.8 L826.1 559.5 L776.3 530.8 L776.3 473.2 Z" class="cell"/>
+<path d="M826.1 444.5 L875.9 473.2 L875.9 530.8 L826.1 559.5 L776.3 530.8 L776.3 473.2 Z" class="done f12 a"/>
+<path d="M826.1 450.5 L870.7 476.2 L870.7 527.8 L826.1 553.5 L781.5 527.8 L781.5 476.2 Z" class="track m12 a"/>
+<path d="M826.1 450.5 L870.7 476.2 L870.7 527.8 L826.1 553.5 L781.5 527.8 L781.5 476.2 Z" class="edge t12 a"/>
+<path d="M774.1 354.5 L823.9 383.2 L823.9 440.8 L774.1 469.5 L724.3 440.8 L724.3 383.2 Z" class="cell"/>
+<path d="M774.1 354.5 L823.9 383.2 L823.9 440.8 L774.1 469.5 L724.3 440.8 L724.3 383.2 Z" class="done f13 a"/>
+<path d="M774.1 360.5 L818.7 386.2 L818.7 437.8 L774.1 463.5 L729.5 437.8 L729.5 386.2 Z" class="track m13 a"/>
+<path d="M774.1 360.5 L818.7 386.2 L818.7 437.8 L774.1 463.5 L729.5 437.8 L729.5 386.2 Z" class="edge t13 a"/>
+<path d="M722.2 264.5 L772.0 293.2 L772.0 350.8 L722.2 379.5 L672.4 350.8 L672.4 293.2 Z" class="cell"/>
+<path d="M722.2 264.5 L772.0 293.2 L772.0 350.8 L722.2 379.5 L672.4 350.8 L672.4 293.2 Z" class="done f14 a"/>
+<path d="M722.2 270.5 L766.8 296.2 L766.8 347.8 L722.2 373.5 L677.6 347.8 L677.6 296.2 Z" class="track m14 a"/>
+<path d="M722.2 270.5 L766.8 296.2 L766.8 347.8 L722.2 373.5 L677.6 347.8 L677.6 296.2 Z" class="edge t14 a"/>
+<path d="M774.1 174.5 L823.9 203.2 L823.9 260.8 L774.1 289.5 L724.3 260.8 L724.3 203.2 Z" class="cell"/>
+<path d="M774.1 174.5 L823.9 203.2 L823.9 260.8 L774.1 289.5 L724.3 260.8 L724.3 203.2 Z" class="done f15 a"/>
+<path d="M774.1 180.5 L818.7 206.2 L818.7 257.8 L774.1 283.5 L729.5 257.8 L729.5 206.2 Z" class="track m15 a"/>
+<path d="M774.1 180.5 L818.7 206.2 L818.7 257.8 L774.1 283.5 L729.5 257.8 L729.5 206.2 Z" class="edge t15 a"/>
+<path d="M826.1 84.5 L875.9 113.2 L875.9 170.8 L826.1 199.5 L776.3 170.8 L776.3 113.2 Z" class="cell"/>
+<path d="M826.1 84.5 L875.9 113.2 L875.9 170.8 L826.1 199.5 L776.3 170.8 L776.3 113.2 Z" class="done f16 a"/>
+<path d="M826.1 90.5 L870.7 116.2 L870.7 167.8 L826.1 193.5 L781.5 167.8 L781.5 116.2 Z" class="track m16 a"/>
+<path d="M826.1 90.5 L870.7 116.2 L870.7 167.8 L826.1 193.5 L781.5 167.8 L781.5 116.2 Z" class="edge t16 a"/>
+<path d="M930.0 84.5 L979.8 113.2 L979.8 170.8 L930.0 199.5 L880.2 170.8 L880.2 113.2 Z" class="cell"/>
+<path d="M930.0 84.5 L979.8 113.2 L979.8 170.8 L930.0 199.5 L880.2 170.8 L880.2 113.2 Z" class="done f17 a"/>
+<path d="M930.0 90.5 L974.6 116.2 L974.6 167.8 L930.0 193.5 L885.4 167.8 L885.4 116.2 Z" class="track m17 a"/>
+<path d="M930.0 90.5 L974.6 116.2 L974.6 167.8 L930.0 193.5 L885.4 167.8 L885.4 116.2 Z" class="edge t17 a"/>
+<g class="m0 a"><rect x="971.0" y="202.0" width="22" height="15" rx="3" class="mon"/><path d="M977.0 222.0h10" class="mon"/></g>
+<path d="M974.0 210.0l6 6 11-12" class="tick f0 a"/>
+<text x="982.0" y="249.0" class="disp name" text-anchor="middle">Bakery</text>
+<g class="m1 a"><rect x="1022.9" y="292.0" width="22" height="15" rx="3" class="mon"/><path d="M1028.9 312.0h10" class="mon"/></g>
+<path d="M1025.9 300.0l6 6 11-12" class="tick f1 a"/>
+<text x="1033.9" y="339.0" class="disp name" text-anchor="middle">Clinic</text>
+<g class="q1 a"><path d="M1033.9 264.5 L1083.7 293.2 L1083.7 350.8 L1033.9 379.5 L984.1 350.8 L984.1 293.2 Z" class="asking"/><g class="onlive"><circle cx="1026.9" cy="300.0" r="6"/><path d="M1032.9 300.0h13M1041.9 300.0v5M1045.9 300.0v4"/></g><text x="1033.9" y="339.0" class="disp name onlivet" text-anchor="middle">Clinic</text></g>
+<g class="m2 a"><rect x="971.0" y="382.0" width="22" height="15" rx="3" class="mon"/><path d="M977.0 402.0h10" class="mon"/></g>
+<path d="M974.0 390.0l6 6 11-12" class="tick f2 a"/>
+<text x="982.0" y="429.0" class="disp name" text-anchor="middle">Café</text>
+<g class="m3 a"><rect x="867.0" y="382.0" width="22" height="15" rx="3" class="mon"/><path d="M873.0 402.0h10" class="mon"/></g>
+<path d="M870.0 390.0l6 6 11-12" class="tick f3 a"/>
+<text x="878.0" y="429.0" class="disp name" text-anchor="middle">Pharmacy</text>
+<g class="m4 a"><rect x="815.1" y="292.0" width="22" height="15" rx="3" class="mon"/><path d="M821.1 312.0h10" class="mon"/></g>
+<path d="M818.1 300.0l6 6 11-12" class="tick f4 a"/>
+<text x="826.1" y="339.0" class="disp name" text-anchor="middle">Salon</text>
+<g class="q4 a"><path d="M826.1 264.5 L875.9 293.2 L875.9 350.8 L826.1 379.5 L776.3 350.8 L776.3 293.2 Z" class="asking"/><g class="onlive"><circle cx="819.1" cy="300.0" r="6"/><path d="M825.1 300.0h13M834.1 300.0v5M838.1 300.0v4"/></g><text x="826.1" y="339.0" class="disp name onlivet" text-anchor="middle">Salon</text></g>
+<g class="m5 a"><rect x="867.0" y="202.0" width="22" height="15" rx="3" class="mon"/><path d="M873.0 222.0h10" class="mon"/></g>
+<path d="M870.0 210.0l6 6 11-12" class="tick f5 a"/>
+<text x="878.0" y="249.0" class="disp name" text-anchor="middle">Garage</text>
+<g class="m6 a"><rect x="1022.9" y="112.0" width="22" height="15" rx="3" class="mon"/><path d="M1028.9 132.0h10" class="mon"/></g>
+<path d="M1025.9 120.0l6 6 11-12" class="tick f6 a"/>
+<text x="1033.9" y="159.0" class="disp name" text-anchor="middle">Hotel</text>
+<g class="m7 a"><rect x="1074.9" y="202.0" width="22" height="15" rx="3" class="mon"/><path d="M1080.9 222.0h10" class="mon"/></g>
+<path d="M1077.9 210.0l6 6 11-12" class="tick f7 a"/>
+<text x="1085.9" y="249.0" class="disp name" text-anchor="middle">Florist</text>
+<g class="m8 a"><rect x="1126.8" y="292.0" width="22" height="15" rx="3" class="mon"/><path d="M1132.8 312.0h10" class="mon"/></g>
+<path d="M1129.8 300.0l6 6 11-12" class="tick f8 a"/>
+<text x="1137.8" y="339.0" class="disp name" text-anchor="middle">Gym</text>
+<g class="m9 a"><rect x="1074.9" y="382.0" width="22" height="15" rx="3" class="mon"/><path d="M1080.9 402.0h10" class="mon"/></g>
+<path d="M1077.9 390.0l6 6 11-12" class="tick f9 a"/>
+<text x="1085.9" y="429.0" class="disp name" text-anchor="middle">Dental</text>
+<g class="m10 a"><rect x="1022.9" y="472.0" width="22" height="15" rx="3" class="mon"/><path d="M1028.9 492.0h10" class="mon"/></g>
+<path d="M1025.9 480.0l6 6 11-12" class="tick f10 a"/>
+<text x="1033.9" y="519.0" class="disp name" text-anchor="middle">Bistro</text>
+<g class="m11 a"><rect x="919.0" y="472.0" width="22" height="15" rx="3" class="mon"/><path d="M925.0 492.0h10" class="mon"/></g>
+<path d="M922.0 480.0l6 6 11-12" class="tick f11 a"/>
+<text x="930.0" y="519.0" class="disp name" text-anchor="middle">Optician</text>
+<g class="m12 a"><rect x="815.1" y="472.0" width="22" height="15" rx="3" class="mon"/><path d="M821.1 492.0h10" class="mon"/></g>
+<path d="M818.1 480.0l6 6 11-12" class="tick f12 a"/>
+<text x="826.1" y="519.0" class="disp name" text-anchor="middle">Kiosk</text>
+<g class="m13 a"><rect x="763.1" y="382.0" width="22" height="15" rx="3" class="mon"/><path d="M769.1 402.0h10" class="mon"/></g>
+<path d="M766.1 390.0l6 6 11-12" class="tick f13 a"/>
+<text x="774.1" y="429.0" class="disp name" text-anchor="middle">Market</text>
+<g class="m14 a"><rect x="711.2" y="292.0" width="22" height="15" rx="3" class="mon"/><path d="M717.2 312.0h10" class="mon"/></g>
+<path d="M714.2 300.0l6 6 11-12" class="tick f14 a"/>
+<text x="722.2" y="339.0" class="disp name" text-anchor="middle">Studio</text>
+<g class="m15 a"><rect x="763.1" y="202.0" width="22" height="15" rx="3" class="mon"/><path d="M769.1 222.0h10" class="mon"/></g>
+<path d="M766.1 210.0l6 6 11-12" class="tick f15 a"/>
+<text x="774.1" y="249.0" class="disp name" text-anchor="middle">Bookshop</text>
+<g class="m16 a"><rect x="815.1" y="112.0" width="22" height="15" rx="3" class="mon"/><path d="M821.1 132.0h10" class="mon"/></g>
+<path d="M818.1 120.0l6 6 11-12" class="tick f16 a"/>
+<text x="826.1" y="159.0" class="disp name" text-anchor="middle">Pizzeria</text>
+<g class="m17 a"><rect x="919.0" y="112.0" width="22" height="15" rx="3" class="mon"/><path d="M925.0 132.0h10" class="mon"/></g>
+<path d="M922.0 120.0l6 6 11-12" class="tick f17 a"/>
+<text x="930.0" y="159.0" class="disp name" text-anchor="middle">Hostel</text>
+<path d="M930.0 264.5 L979.8 293.2 L979.8 350.8 L930.0 379.5 L880.2 350.8 L880.2 293.2 Z" class="you"/>
+<g class="youglyph"><circle cx="930" cy="303" r="11"/><path d="M912 332a18 15 0 0 1 36 0"/></g>
+<text x="930" y="354" class="disp youname" text-anchor="middle">You</text>
+<g class="q1 a"><path d="M930.0 264.5 L979.8 293.2 L979.8 350.8 L930.0 379.5 L880.2 350.8 L880.2 293.2 Z" class="asking"/><g class="onlive"><circle cx="930" cy="301" r="9"/><path d="M915 326a15 13 0 0 1 30 0"/></g><text x="930" y="354" class="disp name onlivet" text-anchor="middle">You</text></g>
+<g class="q4 a"><path d="M930.0 264.5 L979.8 293.2 L979.8 350.8 L930.0 379.5 L880.2 350.8 L880.2 293.2 Z" class="asking"/><g class="onlive"><circle cx="930" cy="301" r="9"/><path d="M915 326a15 13 0 0 1 30 0"/></g><text x="930" y="354" class="disp name onlivet" text-anchor="middle">You</text></g>
 </g>
-<rect x=".75" y=".75" width="1278.5" height="638.5" rx="21.5" fill="none" stroke="#D8DDE6" stroke-width="1.5"/>
+<rect x=".75" y=".75" width="1278.5" height="638.5" rx="21.5" fill="none" stroke="#C2C9D6" stroke-width="1.5"/>
 
-<g transform="translate(72 70)" fill="none" stroke="#2F5BFF" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+<g transform="translate(72 136)" fill="none" stroke="#2F5BFF" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
   <rect x="2" y="2" width="52" height="38" rx="7"/><path d="M18 52h20M28 40v12"/>
 </g>
-<text x="142" y="115" class="disp word">Support-MCP</text>
-<text x="72" y="226" class="body lede">Every customer's PC gets</text>
-<text x="72" y="266" class="body lede">its own AI agent.</text>
-<text x="72" y="330" class="body lede strong">One technician looks after</text>
-<text x="72" y="370" class="body lede strong">all of them.</text>
+<text x="142" y="181" class="disp word">Support-MCP</text>
+<text x="72" y="282" class="body lede">Every customer's PC gets</text>
+<text x="72" y="328" class="body lede">its own AI agent.</text>
+<text x="72" y="410" class="body lede strong">One technician looks</text>
+<text x="72" y="456" class="body lede strong">after all of them.</text>
 </svg>
