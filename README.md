@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
-  <img src="docs/hero-light.svg" width="100%" alt="Support-MCP: your AI agent fixes the customer's Windows PC, and your team decides what it may touch. One action, step by step: the agent asks to restart the PC with restart_pc, the team's rules hold it for approval, a technician approves it with a fresh six-digit authenticator code, and the PC restarts and the session comes back. The customer's corner window says a remote support agent is connected the whole time.">
+  <img src="docs/hero-light.svg" width="100%" alt="Support-MCP: every customer's PC gets its own AI agent, and one technician looks after all of them. Cells of customer PCs, a bakery, a clinic, a cafe, a pharmacy and fourteen more, each with its own agent at work: a cell's edge traces round while its agent works and turns green when the fix lands. The technician sits in the middle cell. Now and then a cell turns blue and the middle lights up with it, when the team's rules hold an action for the technician to approve.">
 </picture>
 
 [![test](https://github.com/SUKARDADDY/Support-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/SUKARDADDY/Support-MCP/actions/workflows/test.yml)
@@ -22,6 +22,10 @@ control and run commands on a customer's Windows PC. The customer opens a link
 and runs a small app, or keeps the app installed as a saved PC. Your team's rules
 decide what the agent may do to a saved PC, and the risky actions wait for a
 technician to approve them with a code.
+
+Each PC gets its own agent, and the agents work at the same time. A technician
+isn't tied up with one customer for the length of a fix: they look after many
+at once, and step in when the rules ask them to.
 
 ## Why
 
@@ -90,6 +94,7 @@ AI agent does the diagnosis and the fix while a person watches.
 - A built-in agent on the relay can take a task on its own, within the team's spending caps.
 
 **For your team**
+- One technician looks after many customers at once. Each PC gets its own agent, and the technician steps in only to approve what the rules hold.
 - Saved PCs: install the app once, then connect with one tool call. Each PC asks its person first, or lets the team in at any time.
 - Roles are checked on every tool call. One technician drives at a time, and can invite a colleague, hand over control or send a session to a shared queue.
 - Team rules and approvals for what anyone, person or agent, may do to a saved PC.
