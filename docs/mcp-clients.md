@@ -245,7 +245,7 @@ session tools. `session_status` shows the PC's `rules` and the `approval` that w
 
 Rules are saved through the team API or the technician app's **Rules** screen, never through a
 tool, so text on a customer's screen cannot change them. See
-[Rules and approvals](../README.md#rules-and-approvals) and the
+[Rules and approvals](saved-pcs.md#rules-and-approvals) and the
 [security model](security-model.md#rules-and-approvals).
 
 ## Working together: people_list, session_participants, session_handover and escalation
@@ -422,6 +422,22 @@ does not publish your team names. The slugs are not secret, though: the protecte
 resource document for `/w/<slug>/mcp` answers 200 for a workspace that exists
 and 404 for one that does not, to anyone. Do not put anything in a slug you would
 not say aloud.
+
+## The technician app's address
+
+The technician app signs in the same way, but for its own address,
+`/app/w/<slug>` (`default` has one too), so its sign-in is a different grant from an AI
+client's. The consent page says the app works as you, including seeing PCs and their screens,
+pairing and approving PCs, changing how they can be reached and starting agent tasks as far as
+your role allows, and
+that it cannot change members, roles or agent keys. A token for the app is a 401 on `/mcp`,
+and an MCP client's token is a 401 on `/app`. Every `/app` route takes a bearer token only
+(no Access login, no cookie), refuses an `Origin` header, needs a JSON content type on a
+write, and serves members only, never open mode. A permission that needs a second factor
+needs the authenticator the app's sign-in was made with, and the built-in agent's tasks
+started from the app check the person at every step, exactly as they do for an MCP client.
+A new `scheduled` handler runs hourly (a Cron Trigger in `wrangler.toml`); see
+[Deploy your own](deploy.md#deploy-your-own).
 
 ## Try it locally
 
