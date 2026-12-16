@@ -125,9 +125,10 @@ override them for its own PCs. The rules cover:
   they are not a wall. Each list holds at most 50 entries, and a folder must be a
   folder, not a whole drive such as `C:\`. The Support app itself, its processes and its
   install folder are protected from the tools whatever the lists say.
+- **Hidden programs** (1.1.0), at most 50. See [Hidden programs](#hidden-programs) below.
 
 With no rules saved, `restart`, `shutdown`, `install` and `uninstall` are `approve`,
-`close_program` is `allow`, and nothing is protected. A customer's override holds only
+`close_program` is `allow`, and nothing is protected or hidden. A customer's override holds only
 the fields it changes, and each field it sets replaces the team's: a list replaces the
 team's list, it does not add to it.
 
@@ -209,6 +210,38 @@ short names (`PROGRA~1`) and follows links.
 
 The full design is in the [security model](security-model.md#rules-and-approvals) and
 the [spec](relay-v1-spec.md#rules-and-approvals).
+
+### Hidden programs
+
+A team can hide programs from the AI's view of a saved Windows PC, such as a password
+manager or a banking app. Know the limits first:
+
+- **Commands are not covered.** A `run` command can still read the screen, the program's
+  files and its window titles. Hiding is a guard for the screen tools only.
+- **Nothing is hidden on a Mac.** A Mac keeps its screen tools and shows every program. Its
+  session log gets one `hide_not_applied` row, and the technician app's Rules screen says
+  "Not applied on Macs" beside the list.
+- **One-off links have no rules**, so nothing is hidden in a one-off session.
+- **Taskbar thumbnails, Alt+Tab previews and window titles** can still show a hidden program.
+
+On a saved Windows PC on 1.1.0, the app blacks out the windows of the listed programs in
+every picture before the picture leaves the PC. A window in front of a hidden one stays
+visible when it is solid. The screen tools refuse to click on a hidden window, type into it,
+or read it with `ui_tree` and `ui_act`. When the PC cannot list its windows, it sends no
+picture. Name a program by its file name, such as `KeePass.exe`, as for protected programs.
+A customer's list replaces the team's whole, so a customer can hide other programs or none.
+
+```sh
+cloudflared access curl "$api/rules" -X PATCH -H 'content-type: application/json' \
+  -d '{"rev":3,"code":"123456","doc":{"hidden_programs":["KeePass.exe"]}}'
+```
+
+A team's document is whole, so this sets every other field to its default: send the whole
+document you read, with the list added. A Windows PC still on 1.0.0 cannot hide. While its
+team hides programs, every screen tool on it is refused with `cannot_hide` until it updates
+itself to 1.1.0. Commands and files still work. The design is in the
+[security model](security-model.md#hidden-programs) and the
+[spec](relay-v1-spec.md#hidden-programs).
 
 ## Setting up a saved PC
 
