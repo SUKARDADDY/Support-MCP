@@ -64,6 +64,11 @@ UPDATE_ROLLOUT = ""
 # the Cloudflare dashboard under the Worker's variables; clear it to run again.
 # A single workspace is stopped with POST /api/v1/w/<slug>/stop instead.
 EMERGENCY_STOP = ""
+# How many whole days the relay keeps a session's log, a built-in agent task's record and a closed queue
+# item after they end. Each deployment picks its own. 0 keeps them forever, and anything that is not a
+# whole number counts as 90. The team log is kept forever whatever this says. The cleanup runs on the
+# second Cron Trigger below (src/purge.js).
+KEEP_DAYS = "90"
 # Secrets, set with `wrangler secret put <NAME>`, never here: AUTH_SECRET
 # (32 or more random characters), GOOGLE_CLIENT_SECRET, MICROSOFT_CLIENT_SECRET
 # and RESEND_API_KEY.
@@ -101,12 +106,14 @@ class_name = "Registry"
 name = "AGENT_TASK"
 class_name = "AgentTask"
 
-# One hourly run (src/sweep.js): it raises "missing" for saved PCs not seen for 7 days,
-# rings connected PCs that are due an update, and deletes notifications older than 30 days. A free account allows a few Cron
-# Triggers in all, so check how many it already uses. If you deploy with a copy
-# of this file, give the copy the same trigger, or the run never happens.
+# Two hourly runs. The first (src/sweep.js) raises "missing" for saved PCs not seen for 7 days,
+# rings connected PCs that are due an update, and deletes notifications older than 30 days. The
+# second, at minute 47 (src/purge.js), deletes records older than KEEP_DAYS. Each run has its own
+# budget of the 50 subrequests a free plan run may make. A free account allows 5 Cron Triggers in
+# all, so check how many it already uses. If you deploy with a copy of this file, give the copy
+# both triggers, or the runs never happen.
 [triggers]
-crons = ["17 * * * *"]
+crons = ["17 * * * *", "47 * * * *"]
 
 # Free plan requires SQLite-backed Durable Objects.
 [[migrations]]

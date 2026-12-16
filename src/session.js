@@ -38,9 +38,11 @@
 //
 // A session also keeps who else is on it: people the driver invited (`invited`), those who
 // joined (`watcher`), one pending offer of control, and the last handover. Those live in
-// this object's storage and end with the session. The last full screenshot is held in
-// memory only (this.frame), never in storage, replaced by no zoom, and dropped when the
-// session ends or the object is evicted.
+// this object's storage, stop changing when the session ends, and stay there with the log
+// until the cleanup (src/purge.js, KEEP_DAYS after the end) or an erase of the PC
+// (src/device-data.js) deletes them through /purge, which leaves only a tombstone. The last
+// full screenshot is held in memory only (this.frame), never in storage, replaced by no zoom,
+// and dropped when the session ends or the object is evicted.
 //
 // On a saved PC, the team's rules (src/rules.js) are enforced here before a command is queued. For each
 // guarded command (restart_pc, shutdown_pc, install_program, uninstall_program, close_program, put_file,
@@ -127,6 +129,8 @@ const TYPE_MS_PER_CHAR = 35;
 const FULL_ONLY = ['block_input', 'send_sas'];
 const DEFAULT_WORKSPACE = 'default';
 const WORKSPACE_RE = /^[a-z0-9-]{1,40}$/;
+// The most log rows one /export answer carries.
+export const EXPORT_ROWS = 500;
 export const GET_FILE_MAX = 524288; // bytes per get_file chunk
 export const PUT_B64_MAX = 700000; // data_b64 chars per put_file chunk (~512 KiB)
 
@@ -337,6 +341,8 @@ export class Session {
       if (p === '/handover') return await this.doHandover(request);
       if (p === '/approvals') return await this.doApprovals(request);
       if (p === '/frame') return await this.doFrame(url);
+      if (p === '/purge' && request.method === 'POST') return await this.doPurge(request);
+      if (p === '/export' && request.method === 'POST') return await this.doExport(request);
     } catch (e) {
       return Response.json({ ok: false, error: String(e && e.message ? e.message : e) }, { status: 500 });
     }
@@ -1784,6 +1790,101 @@ export class Session {
       participants: this.roster(),
       offer: this.offerView(),
       actors: Object.entries(s.get('actors') ?? {}).map(([actor, ts]) => ({ actor, ts })),
+    });
+  }
+
+  // ---- keeping and erasing ---------------------------------------------------------------
+  // Internal POST /purge { before, device_id?, workspace? }, from the Registry: the hourly cleanup (src/purge.js)
+  // passes before (ms) and the erase of one PC (src/device-data.js) passes before: null and the PC's id. The
+  // session decides for itself. It deletes only once it has ended and its cleanup (the PC's pointer and the
+  // team log row) is done, and, with before, only when it ended before then. With device_id it also needs its
+  // own stored PC id to be that one, so a one-off session whose label names a PC is never erased with it.
+  // It deletes everything it holds (the log table, every stored key, the alarm) with deleteAll(), which on a
+  // SQLite-backed object with this compatibility date takes all three, so a table added later goes too. What is
+  // left is a tombstone: { state: 'ended', purged_at, workspace }. The tombstone keeps the name from being made
+  // again (/create answers 409), and every other route reads it as an ended session with no log rows. It answers
+  // purged: true to every later /purge, whatever the body, so a list row that survived is cleared next time.
+  // A session that is live or too young pushes its state to the Registry, which gives its row a fresh
+  // updated_at, so the cleanup's oldest-first pick moves past it.
+  async doPurge(request) {
+    let b = {};
+    try { b = await request.json(); } catch (_) { /* an empty body is a bad request below */ }
+    if (!b || typeof b !== 'object') b = {};
+    if ((await this.get('purged_at', null)) !== null) return Response.json({ ok: true, purged: true });
+    const before = b.before;
+    if (before !== null && !Number.isFinite(before)) return Response.json({ ok: false, error: 'before must be a time in ms, or null' }, { status: 400 });
+    if (b.device_id !== undefined && (typeof b.device_id !== 'string' || !ID_RE.test(b.device_id))) return Response.json({ ok: false, error: 'bad device id' }, { status: 400 });
+    if ((await this.get('state')) === undefined || (await this.otherWorkspace(b.workspace))) return Response.json({ ok: false, reason: 'unknown' });
+    if (b.device_id !== undefined && (await this.get('device_id', null)) !== b.device_id) return Response.json({ ok: false, reason: 'other_device' });
+    // A session past its deadline that never ended is ended now, and then judged like any other.
+    await this.expireIfDue();
+    const s = await this.ctx.storage.get(['state', 'cleanup_pending', 'ended_at', 'expires_at', 'created_at', 'workspace']);
+    if (s.get('state') !== 'ended' || s.get('cleanup_pending') === true) {
+      await this.pushRegistry();
+      return Response.json({ ok: false, reason: 'live' });
+    }
+    // A session that ended before ended_at was stored counts from its end of life, or its creation.
+    const endedAt = s.get('ended_at') ?? s.get('expires_at') ?? s.get('created_at') ?? 0;
+    if (before !== null && !(endedAt < before)) {
+      await this.pushRegistry();
+      return Response.json({ ok: false, reason: 'young' });
+    }
+    const workspace = s.get('workspace') ?? DEFAULT_WORKSPACE;
+    await this.ctx.storage.deleteAll();
+    // deleteAll took the log table too. The routes still read it, so it comes back empty.
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS log(ts INTEGER, kind TEXT, detail TEXT)`);
+    await this.setMany({ state: 'ended', purged_at: Date.now(), workspace });
+    // What this object still holds in memory goes too.
+    this.over = true;
+    this.frame = null;
+    this.driver = null;
+    this.device = false;
+    this.gen = 0;
+    this.approval = null;
+    this.people = { participants: {}, offer: null, accepting: null, handed_over: null, driver_since: null, created_at: null };
+    this.programs = { byId: new Map(), byPid: new Map(), at: 0 };
+    return Response.json({ ok: true, purged: true });
+  }
+
+  // Internal POST /export { device_id, after, workspace? }, for the export of one PC (src/device-data.js): this
+  // session's record and up to EXPORT_ROWS log rows after the row numbered `after`, with next (the row to go
+  // on from, or null). It answers only when its own stored PC id is device_id: a one-off session whose label
+  // names the PC answers other_device and is left out. A tombstone answers purged, and a session that was never
+  // made, or is another workspace's, answers unknown. Nothing changes.
+  async doExport(request) {
+    let b = {};
+    try { b = await request.json(); } catch (_) { /* treated as no PC below */ }
+    if (!b || typeof b !== 'object') b = {};
+    if ((await this.get('purged_at', null)) !== null) return Response.json({ ok: false, reason: 'purged' });
+    if ((await this.get('state')) === undefined || (await this.otherWorkspace(b.workspace))) return Response.json({ ok: false, reason: 'unknown' });
+    const s = await this.ctx.storage.get([
+      'sid', 'label', 'state', 'created_at', 'created_by', 'ended_at', 'ended_reason', 'machine', 'user', 'device_id', 'driver', 'actors',
+    ]);
+    if (typeof b.device_id !== 'string' || s.get('device_id') !== b.device_id) return Response.json({ ok: false, reason: 'other_device' });
+    const after = Number.isSafeInteger(b.after) && b.after > 0 ? b.after : 0;
+    const rows = this.sql.exec(`SELECT rowid AS id, ts, kind, detail FROM log WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, EXPORT_ROWS + 1).toArray();
+    const page = rows.slice(0, EXPORT_ROWS);
+    return Response.json({
+      ok: true,
+      session: {
+        sid: s.get('sid') ?? null,
+        label: s.get('label') ?? null,
+        state: s.get('state'),
+        created_at: s.get('created_at') ?? null,
+        ended_at: s.get('ended_at') ?? null,
+        ended_reason: s.get('ended_reason') ?? null,
+        machine: s.get('machine') ?? null,
+        user: s.get('user') ?? null,
+        // Everyone the session stored a name for: who made it, who drives it, who else is on it, and who commanded it.
+        people: {
+          created_by: s.get('created_by') ?? null,
+          driver: s.get('driver') ?? null,
+          participants: Object.entries(this.people.participants).map(([identity, who]) => ({ identity, role: who.role, since: who.since })),
+          actors: Object.entries(s.get('actors') ?? {}).map(([actor, ts]) => ({ actor, ts })),
+        },
+        log: page.map((r) => ({ ts: r.ts, kind: r.kind, detail: r.detail })),
+      },
+      next: rows.length > EXPORT_ROWS ? page.at(-1).id : null,
     });
   }
 

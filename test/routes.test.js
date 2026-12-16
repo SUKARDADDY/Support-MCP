@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHandler } from '../src/app.js';
 import { VERSION } from '../src/version.js';
+import { appAllows } from '../src/api.js';
 
 const handler = createHandler("$Sid = '{{SID}}'\n$Key = '{{KEY}}'\n$Origin = '{{ORIGIN}}'\n$AgentB64 = '{{AGENT_B64}}'\n");
 
@@ -302,4 +303,19 @@ test('the Origin refusal on /mcp and /api still holds when the sign-in routes ex
     const r = await handler.fetch(new Request(`${PROD}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: PROD, cookie: '__Host-smcp=abc' }, body: rpc }), withSecret);
     assert.equal(r.status, 403, path);
   }
+});
+
+test('the technician app\'s sign-in reaches a saved PC as devices and devices/<id> only, never its export or erase', () => {
+  const id = 'a'.repeat(20);
+  for (const method of ['GET', 'PATCH', 'DELETE']) assert.equal(appAllows('devices', id, method, []), true, method);
+  assert.equal(appAllows('devices', undefined, 'GET', []), true);
+  for (const [method, extra] of [['GET', ['export']], ['POST', ['erase']], ['GET', ['export', 'x']], ['DELETE', ['erase']], ['GET', ['']], ['GET', ['anything']]]) {
+    assert.equal(appAllows('devices', id, method, extra), false, `${method} ${extra.join('/')}`);
+  }
+  // What the app had before is unchanged.
+  assert.equal(appAllows('rules', undefined, 'PATCH', []), true);
+  assert.equal(appAllows('customers', id, 'GET', []), true);
+  assert.equal(appAllows('agent', 'tasks', 'GET', []), true);
+  assert.equal(appAllows('members', undefined, 'GET', []), false);
+  assert.equal(appAllows('audit', undefined, 'GET', []), false);
 });
