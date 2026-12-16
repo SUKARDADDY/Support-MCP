@@ -1372,8 +1372,9 @@ the restart and program tools (`not_saved_pc`). Bullets say what holds, and what
 - **What a rule is.** A team has one document, and a customer can override fields of it for
   the PCs of its sites. It holds a time zone, business hours, five actions (`restart`,
   `shutdown`, `install`, `uninstall`, `close_program`), each `allow`, `approve`,
-  `approve_in_hours`, `outside_hours` or `never`, a list of protected programs and a list of
-  protected folders (at most 50 entries each, 100 and 260 characters). With nothing saved the
+  `approve_in_hours`, `outside_hours` or `never`, a list of protected programs, a list of
+  protected folders and a list of hidden programs ([Hidden programs](#hidden-programs)) (at
+  most 50 entries each, 100, 260 and 100 characters). With nothing saved the
   four system actions are `approve`, `close_program` is `allow`, nothing is protected and
   there are no business hours. A field a customer sets replaces the team's whole field. An
   hour rule with no business hours behind it is refused when saved, and counts as `never` if
@@ -1453,7 +1454,8 @@ the restart and program tools (`not_saved_pc`). Bullets say what holds, and what
     The built-in agent is told not to do this, which a model may ignore.
   - *The screen tools.* `click`, `type_text`, `press_key`, `ui_act`, UAC prompts and the rest
     are not checked against the rules. Someone who can see and click can open Windows Settings
-    and uninstall a program, or press Restart.
+    and uninstall a program, or press Restart. The one exception is a hidden program's window on
+    a Windows PC ([Hidden programs](#hidden-programs)).
   - *A protected name as the rules write it.* A protected program matches by name, trimmed,
     lower case, without trailing dots and spaces and without `.exe`. A close is judged by the process name and an uninstall by the
     name `list_programs` shows, so list both forms when they differ. A close by `pid` or an
@@ -1538,6 +1540,58 @@ the restart and program tools (`not_saved_pc`). Bullets say what holds, and what
   deploy (it goes through the teams with a cursor, so a loop that follows it ends). The route takes an Access login that is a person listed in `DEPLOYMENT_ADMINS`. A
   ring is only the existing doorbell, which carries no authority (above): a forged one only
   makes a PC check in.
+
+## Hidden programs
+
+A team can name programs to hide from the AI's view of a saved Windows PC, such as a password
+manager or a banking app. Their windows are black in every picture, and the screen tools do not
+click, type in or read them. It is a guard for the screen tools, not a wall around the program.
+These limits come first:
+
+- **Commands are not covered.** A technician or the agent who runs a command on the PC (`run`)
+  can still read the screen, the program's files or its window titles. Hiding does not limit
+  `run`, `get_file` or the program tools.
+- **Nothing is hidden on a Mac.** The Mac app does not hide windows. A Mac keeps its screen tools
+  under a hide list, with every program visible, and its session log gets one `hide_not_applied`
+  row per session. The technician app's Rules screen says "Not applied on Macs" beside the list.
+- **One-off links have no rules.** A one-off link session reads no rules, so nothing is hidden
+  there.
+- **Other places that show a window.** Taskbar thumbnails, Alt+Tab previews and the window's
+  title in the taskbar and in other programs can still show a hidden program, when the picture
+  catches them.
+- **Pictures taken earlier.** A picture held for the people watching a session is dropped at the
+  next screen action after the list changes, not sooner.
+
+What holds:
+
+- **The list.** The rules field `hidden_programs`: at most 50 program names of up to 100
+  characters, none by default. A customer's override replaces the team's list whole, so a customer
+  can hide other programs or none. Names compare as protected programs do: trimmed, lower case,
+  without trailing dots and spaces and without `.exe`, against the name of the process that owns
+  the window. Saving the list is a rules save: `rules.manage`, a person and a fresh code.
+- **Blacked out on the PC, before anything is sent.** The Windows app 1.1.0 lists the top-level
+  windows in z-order before and after each capture. A window is hidden when its own process, or
+  the process of any of its child windows, is in the list (a Store app draws in a child window of
+  a host process), or when the process runs and its name cannot be read. The black area is each
+  hidden window's rectangle minus the windows above it. Only a solid window counts as above: one
+  that is not layered, not transparent and not drawn through DirectComposition, since any other
+  may let the hidden window show through. Each cover is shrunk by 16 pixels on every side, for
+  rounded corners and the invisible resize borders of Windows 10 and 11. Windows that are not
+  visible, minimised, or (Windows 8 and later) cloaked are not drawn and are skipped. When the
+  windows cannot be listed, no picture is sent. This holds for screenshots, `zoom`, the picture
+  after an input and the one after Ctrl+Alt+Del.
+- **The screen tools refuse a hidden window.** A click or a drag that lands on one, keys typed
+  while one has the keyboard focus, `ui_tree` of one and `ui_act` on one of its controls are
+  refused with a message that names the team's rules. Moving the pointer and scrolling with no
+  position are not refused.
+- **The current list.** A saved PC reads its list from its rules, which it keeps in
+  `device.json`. The relay reads the rules once for every screen action on a saved PC, and a frame
+  to an app that hides carries `rules_tag`. A PC whose tag differs checks in first, and refuses
+  the frame `rules_stale` when it still does not have those rules, so a picture never uses an
+  older list than the relay's.
+- **A PC that cannot hide is refused.** A Windows PC below 1.1.0 does not report the hello
+  capability `redact`. While its team hides programs, or the rules cannot be read, every screen
+  tool on it is refused with `cannot_hide` until it updates itself. Commands and files still work.
 
 ## Unsigned app
 

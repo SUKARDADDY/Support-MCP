@@ -555,6 +555,11 @@
  "rules.folders_help": "Folders the file tools will not read from or write to, and nothing is installed from them. A raw command is only screened for them. Use the full path, not a whole drive. A path starting with / protects that folder on Macs only, and a path with a drive letter on Windows PCs only.",
  "rules.folders_placeholder": "C:\\Customer Data",
  "rules.folders_add": "Add a protected folder",
+ "rules.hidden_title": "Hidden programs",
+ "rules.hidden_help": "Programs the AI and technicians do not see on a saved Windows PC. Their windows are black in every picture before it leaves the PC, and the screen tools will not click, type in or read them. Commands are not covered: a command can still read the screen. Use the program's file name (KeePass.exe).",
+ "rules.hidden_not_mac": "Not applied on Macs. A Mac shows every program, and its session log says so.",
+ "rules.hidden_placeholder": "KeePass.exe",
+ "rules.hidden_add": "Add a hidden program",
  "rules.none": "None",
  "rules.add": "Add",
  "rules.remove": "Remove",
@@ -635,5 +640,6 @@
  "refuse.use_tool": "A tool does that job under the team's rules, so a raw command for it is refused. Use the tool.",
  "refuse.needs_full_control": "That action needs a PC set to full control.",
  "refuse.needs_update": "This PC needs a newer version of Support first. It updates itself, or reinstall it.",
- "refuse.not_saved_pc": "That works only in a session on a saved PC."
+ "refuse.not_saved_pc": "That works only in a session on a saved PC.",
+ "refuse.cannot_hide": "The team's rules hide programs on this PC, and its Support app is too old to hide them. The screen tools work again once it updates itself to 1.1.0."
 }

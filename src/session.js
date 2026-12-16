@@ -55,6 +55,13 @@
 // in memory, answered through /approvals (src/approvals.js checks who may answer), and cancelled by a handover,
 // a take-over, the end of the session or the built-in agent's Stop or Pause. An object restart drops it unsent.
 //
+// The rules also name programs to hide (hidden_programs). Every screen-lane action on a saved PC reads the rules
+// once (screenRules). A client that reported "redact" in its hello blacks those programs out itself: its frame
+// carries rules_tag, so it catches up with a newer list before it acts. A Mac (stored agent macos-...) cannot hide
+// and keeps its screen tools, with nothing hidden and one hide_not_applied row in the log. Any other client (a
+// Windows app older than 1.1.0) is refused with cannot_hide while the list is not empty or cannot be read. A held
+// picture remembers the tag it was taken under and is dropped once a read shows another tag.
+//
 // A session belongs to the team workspace that created it (`workspace`, stored
 // at create; a session without one is in "default"). Operator calls to
 // /status, /command and /end name their workspace, and a call from another
@@ -78,7 +85,7 @@ import { VERSION_PATTERN } from './version.js';
 import { mailerFromEnv } from './mail/index.js';
 import { sendOwnerMail } from './owner-mail.js';
 import {
-  LANES, auditText, decodeCaps, decodeControl, decodeControlResult, decodePollReport,
+  LANES, SCREEN_ACTIONS, auditText, decodeCaps, decodeControl, decodeControlResult, decodePollReport,
   decodeScreenResult, normalizeAction,
 } from './screen.js';
 
@@ -121,6 +128,7 @@ const EXTRA_REFUSALS = {
   not_found: 'no such approval',
   not_saved_pc: 'this tool works only in a session on a saved PC, and the team\'s rules apply there only',
   needs_update: `this PC runs an older Support app than ${MIN_SESSION_VERSION}; it updates itself, then connect again`,
+  cannot_hide: 'the team\'s rules hide programs on this PC, and its Support app is too old to hide them; it updates itself to 1.1.0, then the screen tools work again',
 };
 const NO_SCREEN_PS = 'the PowerShell fallback has no screen access';
 const NO_SCREEN_OLD = 'this support app is too old for screen control';
@@ -171,7 +179,7 @@ export class Session {
     this.driver = undefined; // who drives (undefined: not read yet, null: nobody; a one-off session may have none)
     this.device = false; // a saved-PC session (read with the driver)
     this.people = undefined; // participants, offer, accepting, handed_over: read once, then kept here and in storage
-    this.frame = null; // the last full screenshot { rev, at, mime, data }, in memory only: never in storage
+    this.frame = null; // the last full screenshot { rev, at, mime, data, tag }, in memory only: never in storage
     this.frameRev = 0;
     this.over = false; // the session ended: no picture is kept after that
     this.approval = undefined; // the waiting approval { rec, resolve, timer } (undefined: not read yet, null: none); memory only, see loadDriver
@@ -631,6 +639,13 @@ export class Session {
     // starts again from the top once it has it.
     let guard = null;
     let prepared = null;
+    // A saved PC's screen action: the hide list decides whether it may go, and what its frame carries.
+    let screenRead = null;
+    if (this.device && lane === 'screen') {
+      const name = b.op === 'control' ? 'request_full_control' : SCREEN_ACTIONS.includes(b.action?.name) ? b.action.name : 'screen';
+      screenRead = await this.screenRules(caps, name, who);
+      if (screenRead.response) return screenRead.response;
+    }
     if (ruled) {
       const version = await this.get('version', null);
       if (!validVersion(version) || compareVersions(version, MIN_SESSION_VERSION) < 0) return codedRefusal('needs_update', EXTRA_REFUSALS.needs_update);
@@ -744,6 +759,11 @@ export class Session {
       frame.decided_at = Math.floor(guard.at / 1000);
       if (guard.approvedBy) frame.approved_by = guard.approvedBy;
     }
+    // A client that hides gets the tag of the list the relay read, and catches up first when its own differs.
+    if (screenRead?.tag) {
+      waitMs += CATCH_UP_MS;
+      frame.rules_tag = screenRead.tag;
+    }
     let target = ws;
     if (isHttp) {
       this.httpCommands[lane] = { frame, tag, sent_at: null };
@@ -753,7 +773,7 @@ export class Session {
       b.op === 'control' ? { control_request: true } : {});
     if (b.op === 'control' || b.op === 'screen') {
       const out = await this.finishScreen(result, action, who);
-      this.holdFrame(action, out);
+      this.holdFrame(action, out, screenRead?.read ?? null);
       return Response.json(out);
     }
     if (b.op === 'programs' && b.action === 'list' && result.ok) this.rememberPrograms(result);
@@ -1138,16 +1158,44 @@ export class Session {
     }
   }
 
+  // The hide list's answer to a screen-lane action on a saved PC, read once from the database before the lane is
+  // taken. name is the action, for the log. Returns { response } to refuse, or { read, tag }: read is the rules' tag (null when they could not be
+  // read), and tag is set only for a client that hides, so no other client gets the field. A held picture taken
+  // under another tag is dropped here, so a watcher never keeps a picture that shows a program hidden since.
+  async screenRules(caps, name, who) {
+    let rules = null;
+    try {
+      rules = await devicesFromEnv(this.env).rulesFor(await this.get('workspace', DEFAULT_WORKSPACE), await this.get('device_id', null));
+    } catch (_) { /* unreadable: handled below */ }
+    const read = rules?.tag ?? null;
+    if (this.frame && this.frame.tag !== read) this.frame = null;
+    if (caps.includes('redact')) return { read, tag: read };
+    if (rules && rules.rules.hidden_programs.length === 0) return { read, tag: null };
+    // Nothing on this client can hide, and the list is not empty or not known.
+    if (String((await this.get('agent', '')) ?? '').startsWith('macos-')) {
+      // A Mac keeps its screen tools, with nothing hidden. The flag is stored before the row, so the row is written
+      // once per session even when two actions arrive together.
+      if (!(await this.get('hide_not_applied', false))) {
+        await this.setMany({ hide_not_applied: true });
+        this.logRow('hide_not_applied', 'the team\'s rules hide programs, and a Mac does not hide them: its pictures show every program');
+      }
+      return { read, tag: null };
+    }
+    this.logRow('rules', `refused ${name}: cannot_hide`, who);
+    return { response: codedRefusal('cannot_hide', EXTRA_REFUSALS.cannot_hide) };
+  }
+
   // Keep the picture a screen action returned, for the people watching, if it is a full screenshot: a
   // zoom is a piece of the screen and never replaces it, and nothing is kept for type_secret, whose
   // picture may show what was typed. Memory only: this is never written to storage, and nothing is
   // kept once the session has ended. rev only ever grows, also across a restart of this object, so a
-  // reader that has a picture can tell a new one by its rev.
-  holdFrame(action, result) {
+  // reader that has a picture can tell a new one by its rev. tag is the rules' tag the action was
+  // decided under (null on a one-off session, or when the rules could not be read).
+  holdFrame(action, result, tag = null) {
     if (!action || this.over || !result?.ok || typeof result.image_b64 !== 'string') return;
     if (action.name === 'zoom' || action.name === 'type_secret') return;
     this.frameRev = Math.max(this.frameRev + 1, Date.now());
-    this.frame = { rev: this.frameRev, at: Date.now(), mime: result.mime, data: result.image_b64 };
+    this.frame = { rev: this.frameRev, at: Date.now(), mime: result.mime, data: result.image_b64, tag };
   }
 
   // Last touches on a screen or control result, before the operator sees it.

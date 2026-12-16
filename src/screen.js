@@ -7,7 +7,8 @@
 // not reach an error string, a log row or a result.
 
 export const LANES = ['cmd', 'screen'];
-export const CAPS = ['screen', 'uia', 'lanes', 'full'];
+// redact: the client blacks out the programs the team's rules hide (hidden_programs) before a picture leaves the PC.
+export const CAPS = ['screen', 'uia', 'lanes', 'full', 'redact'];
 export const CONTROLS = ['full', 'normal'];
 export const DESKTOPS = ['default', 'secure', 'unknown'];
 export const IMAGE_B64_MAX = 700000; // base64 chars of one screenshot

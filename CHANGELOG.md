@@ -9,6 +9,60 @@ The Mac app has its own version line, apart from the relay's. Its entries are he
 "Mac" and its releases are tagged `mac-v<version>`. Every other entry is the relay's
 version, which the Windows app and the technician app share, tagged `v<version>`.
 
+## [1.1.0] - Unreleased
+
+Privacy: the relay deletes what it holds about a session, an AI task or a closed queue item `KEEP_DAYS` after it ended,
+a team can export or erase one PC's records, a PC's owner gets an email after a session that connected without asking,
+and a team can hide programs from the AI's view of a Windows PC. No migration. The Mac app keeps its own line and is
+not changed: `[Mac 1.1.0]` below is a different release.
+
+### Added
+
+- Keep time. A second hourly Cron Trigger, `47 * * * *`, runs `src/purge.js`, which deletes the log and storage of
+  sessions, the records of built-in agent tasks and closed queue items that ended more than `KEEP_DAYS` days ago.
+  `KEEP_DAYS` is a variable in `wrangler.toml`: whole days, 90 by default, and `0` keeps everything. Add the trigger and
+  the variable to your own deploy file before you deploy. Each object judges itself, so nothing live or young is
+  deleted. A deleted session leaves a tombstone, so its name can never be made again. The team log keeps every row.
+- `GET /api/v1/w/<slug>/devices/<id>/export` returns everything the relay holds about one PC as JSON, in pages. It needs
+  `devices.view` and `sessions.view`, and includes the team log rows only for a caller with `audit.view`. Each session
+  confirms its own PC id, so a session with a forged label is left out.
+- `POST /api/v1/w/<slug>/devices/<id>/erase` deletes the same records now. It needs the new permission `data.manage`
+  (admins only by default, with an authenticator), a person and a fresh code. It answers `409 busy` while the PC has a
+  live session or a running task, writes `device_data_erased` to the team log, and keeps this month's AI spending cap as
+  it was.
+- The owner message. When a session that connected without asking ends, the relay emails the PC's owner contact, if it is
+  exactly one email address and a mail provider is set up (`MAIL_PROVIDER`). It says who connected, when, and how to
+  uninstall, and nothing about what was done. At most 5 a day per PC. The session log gets one `owner_message` row
+  (`sent`, `capped` or `failed`), never the address. The technician app shows a PC's owner contact, and people who hold
+  `devices.manage` edit it.
+- Hidden programs. The rules gain `hidden_programs`: at most 50 program names of up to 100 characters, none by default,
+  replaced whole by a customer's override. The Windows app 1.1.0 reports the hello capability `redact`. It blacks out
+  the windows of those programs in every picture before the picture leaves the PC, and refuses to click, type in, or
+  read them with `ui_tree` and `ui_act`. A screen frame to such an app carries `rules_tag`, so the PC catches up with a
+  changed list before it acts. The technician app's Rules screen has a **Hidden programs** list, marked "Not applied on
+  Macs".
+
+### Changed
+
+- While a team hides programs, or its rules cannot be read, a saved Windows PC below 1.1.0 is refused every screen tool
+  with the new code `cannot_hide` until it updates itself. Commands and files still work. A Mac keeps its screen tools
+  with nothing hidden, and its session log gets one `hide_not_applied` row.
+- The new rules field changes every PC's rules tag at the deploy. A PC catches up at its next guarded command, screen
+  action or check-in, as after any change of the rules.
+- A picture held for the people watching a session is dropped at the next screen action after the rules change.
+- The technician app's token gets 404 on any devices path deeper than `devices/<id>`, so it cannot reach export or erase.
+- A team's save of rules from the technician app leaves out an empty hidden list, so a relay before 1.1.0 still takes it.
+
+### Security
+
+- Limits of hidden programs, as the security model says first. A command run on the PC is not covered and can read the
+  screen. Taskbar thumbnails, Alt+Tab previews and window titles can still show a hidden program. One-off link
+  sessions have no rules, so nothing is hidden there. Nothing is hidden on a Mac.
+- A window counts as covering a hidden one only when it is solid, and each cover is shrunk by 16 pixels for rounded
+  corners and resize borders. The windows are listed before and after each capture, and a list that cannot be read
+  sends no picture.
+- The export and the erase are reached through the team API only, and the erase needs a fresh authenticator code.
+
 ## [Mac 1.1.0] - 2026-11-27
 
 The first release of the Mac app, a native client of the relay's protocol 1 for Apple silicon Macs with macOS 14 or

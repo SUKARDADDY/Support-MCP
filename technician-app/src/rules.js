@@ -3,8 +3,10 @@
 // catch the mistakes a form can catch before a code is asked for.
 //
 // A document: { time_zone: name | null, hours: null | { mon: ['08:00', '18:00'], ... }, restart, shutdown, install,
-// uninstall, close_program: an action value, protected_programs: [name], protected_folders: [path] }. A customer's
-// override has the same fields, each optional: a field it sets replaces the team's, a list replaces and never merges.
+// uninstall, close_program: an action value, protected_programs: [name], protected_folders: [path],
+// hidden_programs: [name] }. A customer's override has the same fields, each optional: a field it sets replaces the
+// team's, a list replaces and never merges. hidden_programs are blacked out in a saved Windows PC's pictures; a Mac
+// does not hide them.
 import { t } from './i18n/index.js';
 
 export const ACTIONS = ['restart', 'shutdown', 'install', 'uninstall', 'close_program'];
@@ -31,7 +33,9 @@ export function folderProblem(folder) {
   if (isDriveRoot(text)) return { key: 'rules.err_folder_root', vars: { path: folder } };
   return null;
 }
-export const FIELDS = ['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders'];
+export const FIELDS = ['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs'];
+// The lists of a document, each of at most LIST_MAX entries.
+const LISTS = ['protected_programs', 'protected_folders', 'hidden_programs'];
 
 // What a team with no saved rules has (the relay uses the same).
 export const DEFAULT_DOC = Object.freeze({
@@ -44,10 +48,20 @@ export const DEFAULT_DOC = Object.freeze({
   close_program: 'allow',
   protected_programs: [],
   protected_folders: [],
+  hidden_programs: [],
 });
 
 // The team's document filled out with its defaults.
-export const teamDoc = (doc) => ({ ...DEFAULT_DOC, ...(doc ?? {}), protected_programs: [...(doc?.protected_programs ?? [])], protected_folders: [...(doc?.protected_folders ?? [])] });
+export const teamDoc = (doc) => ({ ...DEFAULT_DOC, ...(doc ?? {}), ...Object.fromEntries(LISTS.map((f) => [f, [...(doc?.[f] ?? [])]])) });
+
+// The document a save sends. A team's empty hidden list is left out: the relay's default is the same empty list, and a
+// relay older than 1.1.0 refuses a field it does not know. A customer's document is sent as it is, since an empty list
+// there replaces the team's.
+export function docToSave(doc, customer) {
+  if (customer || (doc.hidden_programs ?? []).length) return doc;
+  const { hidden_programs: _empty, ...rest } = doc;
+  return rest;
+}
 
 // The rules in force for a customer: the team's with each field the override sets replacing it. An hour rule left
 // without hours counts as never, as the relay reads it. `defaultTimeZone` is the deployment's.
@@ -57,6 +71,7 @@ export function effective(team, override, defaultTimeZone = 'UTC') {
   for (const a of ACTIONS) out[a] = !merged.hours && HOUR_VALUES.includes(merged[a]) ? 'never' : merged[a];
   out.protected_programs = [...merged.protected_programs];
   out.protected_folders = [...merged.protected_folders];
+  out.hidden_programs = [...(merged.hidden_programs ?? [])];
   return out;
 }
 
@@ -105,7 +120,7 @@ export function problemWith(doc, merged) {
     const field = ACTIONS.find((a) => HOUR_VALUES.includes(merged[a]));
     if (field) return { key: 'rules.err_hours_needed', vars: { action: t(`rules.action_${field}`) } };
   }
-  for (const f of ['protected_programs', 'protected_folders']) {
+  for (const f of LISTS) {
     const list = doc[f];
     if (!list) continue;
     if (list.length > LIST_MAX) return { key: 'rules.err_list_long', vars: { max: LIST_MAX } };
