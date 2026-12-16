@@ -84,7 +84,8 @@ work in the request path; use the WebSocket Hibernation API
 |---|---|---|
 | `GET /healthz` | public | `{"ok":true,"service":"support-mcp","stage":"relay-v1","version":"<release>"}` (`stage` names this API generation, `version` the release, see [Versions](development.md#versions-and-releases)) |
 | `GET /j/<code>` | public | **GET only, https only.** The code is consumed only for a request whose `User-Agent` contains `PowerShell/` (`irm` sends `WindowsPowerShell/5.1.x` or `PowerShell/7.x`). Code valid+unused → 200 `text/plain` agent script with placeholders filled, code consumed; else 404 `text/plain` `Write-Host 'This support link is invalid or expired.'` (runnable, harmless). Any other `User-Agent` (a chat link preview, a browser) → 200 `text/plain`, `Cache-Control: no-store`, a one-line `Write-Host` telling the reader to paste the command into PowerShell, and the Durable Object is **not** touched. Over plain `http:` on any host except `localhost` / `127.0.0.1` → 200 `text/plain` `Write-Host` line asking for the https link, code **not** consumed. Any other method → 405 `text/plain` (harmless one-liner, `Allow: GET`) and the code is **not** consumed. Malformed percent-encoding → the same harmless 404 script, never 500. The `User-Agent` test keeps previews from burning the code. It is not a security control, since any client can send the header. |
-| `GET /j/<code>?client=app` | public | The downloaded app. `legacy` is an alias for `app`; any other `client` value → 404. **https only**: over plain `http:` on any host except `localhost` / `127.0.0.1` → 403 `text/plain`, code **not** consumed. `GET` serves the download page (200 `text/html`, `Cache-Control: no-store`, `Referrer-Policy: same-origin`, a CSP with `default-src 'none'` and `form-action 'self'`) and **never consumes the code**, however often the page is opened or refreshed. Only a `POST` from the page's button consumes it. If the request has an `Origin` header it must equal the relay's own origin exactly. If it has none (IE11 on Windows 7 can omit it on a same-origin form POST), its `Referer` must start with `<origin>/j/`, which the page's `Referrer-Policy: same-origin` keeps on the click. A foreign `Origin`, a foreign or missing `Referer` without an `Origin`, or neither header → 403, code unused. A first valid `POST` returns 200 `application/octet-stream` with `Content-Disposition: attachment; filename="remote-support-<sid8>.exe"`: the compiled app followed by the session configuration (below). The code is single use: a repeat after the download shows "Check your downloads" (409), an expired or ended one shows "This support link has expired" (410). A code made for a `powershell` session shows the expired page and stays unused. `HEAD` and every other method → 405 (`Allow: GET, POST`). |
+| `GET /j/<code>?client=app` | public | The downloaded app. `legacy` is an alias for `app`; any other `client` value → 404. **https only**: over plain `http:` on any host except `localhost` / `127.0.0.1` → 403 `text/plain`, code **not** consumed. `GET` serves the download page (200 `text/html`, `Cache-Control: no-store`, `Referrer-Policy: same-origin`, a CSP with `default-src 'none'` and `form-action 'self'`) and **never consumes the code**, however often the page is opened or refreshed. Only a `POST` from the page's button consumes it. If the request has an `Origin` header it must equal the relay's own origin exactly. If it has none (IE11 on Windows 7 can omit it on a same-origin form POST), its `Referer` must start with `<origin>/j/`, which the page's `Referrer-Policy: same-origin` keeps on the click. A foreign `Origin`, a foreign or missing `Referer` without an `Origin`, or neither header → 403, code unused. The pending page also has an "On a Mac" section (below). A first valid `POST` returns 200 `application/octet-stream` with `Content-Disposition: attachment; filename="remote-support-<sid8>.exe"`: the compiled app followed by the session configuration (below). The code is single use: a repeat after the download shows "This support link was already used", with the next step for Windows and for a Mac (409), an expired or ended one shows "This support link has expired" (410). A code made for a `powershell` session shows the expired page and stays unused. `HEAD` and every other method → 405 (`Allow: GET, POST`). |
+| `POST /j/<code>/redeem` | public | The Mac join app's call ([below](#one-off-links-for-macs)). It uses the code up as the page's button does, but answers JSON instead of a file. Matched before the code check. **https only** (403 `https_required` on plain `http:` except loopback), 405 on other methods, **403 on any `Origin` header**, 415 unless `Content-Type: application/json`, 403 unless `X-Support-Client: macos-app-1`, 400 on a body that is not a JSON object, 404 `invalid` for a code that is not 16 characters of `a-z2-7`. A code made for `powershell` is `wrong-client` (409) and stays unused. Every answer is `Cache-Control: no-store`. `{"preview":true}` changes nothing and answers `{ok:true,label,origin}` for a code that is still pending. Otherwise a first call answers 200 `{ok:true,sid,key,origin,startup_expires_at,startup_ms}` with `startup_ms` as in the app's footer, and a repeat is 409 `not-pending`, an expired code 410 `expired`. Failures are `{ok:false,reason}` with the Session's reasons. |
 | `POST /agent?sid=<sid>` + `Authorization: Bearer smd1...` | device key | The same transport for a saved PC's session ([below](#saved-pc-sessions)). The Worker checks the key against the database on every request and lets the PC into one session only: the one its record points at (`session.id` equal to `sid`), else 401. It sends no `X-Attach-Key`, and none is forwarded. Any `Authorization` header selects this path. Everything else in the next row applies. |
 | `POST /agent?sid=<sid>` + `X-Attach-Key: <key>` | attach key | The app's transport, JSON in and out; below. 403 over plain `http:` on any host except `localhost` / `127.0.0.1`, 403 on any `Origin` header or a `key` query param, 405 on other methods, 415 on a non-JSON body, 413 over 750,000 characters (checked against `Content-Length` before the body is read, and again after it is read when there is no `Content-Length`), 401 on a bad sid, bad key, a `powershell` session or a session that is still `pending`, 409 on a stale generation, 410 when the session has ended. |
 | `GET /install[?code=<code>\|?workspace=<slug>]`, `POST /install[...]` | public | The setup download for a saved PC ([below](#the-install-page-install)). `GET` shows the page and never downloads. `POST` from the page returns `support-setup.exe` with a device footer. A saved PC downloads its updates here too, with the same `POST`. Not under any Access app |
@@ -596,6 +597,15 @@ app bundle the answer is 404.
   filename="support-setup.exe"`, `Cache-Control: no-store`: the compiled app
   followed by the device footer.
 
+When a Mac release is set (see [Updates for a Mac](#updates-for-a-mac)), `GET
+/install` also has an "On a Mac" section, in English and Hebrew: a plain link,
+"Download Support for Mac", to the `url` of the Mac note, and a line telling the
+owner to open Support and paste this page's address. The link is HTML-escaped into
+the page. The page has no new form and no new route. Without a Mac release the
+page is exactly as above. A relay with a Mac release and no Windows app bundle
+still answers the `GET` with 200 and only the Mac section (no Windows text and no
+form), and a `POST` is 404 as before. A relay with neither answers 404.
+
 A saved PC downloads an update from the same address, as the page's button
 does: `POST <origin>/install` with no query, the header `Origin: <origin>` and an
 empty body. It carries no key. It strips the footer and checks the exe's size and
@@ -815,6 +825,172 @@ the form above, the version is newer than its own and has not failed on this PC
 before, and the size is at most 2 MB. It then downloads the app from `/install`
 ([above](#the-install-page-install)), strips the footer, and checks the size and
 SHA-256 against the note before it keeps a byte.
+
+### Updates for a Mac
+
+A Mac is a PC whose `os` text starts with `macOS ` (the Mac app always reports
+`macOS <ProductVersion> (<BuildVersion>)`, for example `macOS 26.1 (25B78)`; Windows
+reports its registry product name, which never starts that way). The relay uses the
+request's `os`, else the stored one, as it does for `app_version`: a check-in's
+answer is chosen by the `os` it reports, and a 426 has no stored row, so it uses the
+request's `os` alone, checked as a check-in checks it (text, at most 100 characters,
+no control characters; none or a bad one means not a Mac). Only the PC can set `os`.
+There is no new field and no column.
+
+A Mac has its own release. Its note is exactly six lines, UTF-8, each ending in LF,
+printable ASCII, at most 1024 bytes:
+
+```text
+support-mcp-mac-release 1
+version 1.2.0
+sha256 <64 lowercase hex: SHA-256 of the .pkg>
+size <decimal bytes, at most 41943040>
+released <unix seconds>
+url https://github.com/<owner>/<repo>/releases/download/mac-v1.2.0/Support-1.2.0.pkg
+```
+
+The `url` is `https://github.com/` and a path with no `?`, `#`, space or `..` part,
+at most 300 characters. Mac releases are tagged `mac-v<version>`, so they never share a
+tag with the relay's and the Windows app's `v<version>` releases;
+`scripts/sign-release.mjs --product mac` requires a URL that ends in
+`/releases/download/mac-v<version>/Support-<version>.pkg`. The relay itself checks only
+the rule above. The header differs from the Windows note's and the technician
+app's, so no note passes as another product's, and the signature (the same key, ECDSA
+P-256 over SHA-256, 64 bytes `r||s` in base64) covers the header. The relay holds no
+Mac bytes, so the note names where the package is.
+
+The Mac has its own version line, starting at 1.1.0, unrelated to the relay's `VERSION`: the relay compares a Mac's `app_version` with the
+Mac note's version and never with `VERSION`.
+
+Two Worker secrets drive it. They are secrets, not `[vars]`, because an empty `[vars]`
+entry is reset on every deploy:
+
+| Secret | Holds |
+|---|---|
+| `MAC_RELEASE_NOTE` | the note, in standard base64 |
+| `MAC_RELEASE_SIGNATURE` | the note's signature, base64 of 64 bytes, from `scripts/sign-release.mjs --product mac` |
+
+Either one missing or malformed, or a note that does not parse, means no Mac release.
+The relay does not check the signature (the Mac does). `UPDATE_ROLLOUT` applies to a
+Mac as it does to Windows.
+
+The `update` object has the same shape as for Windows, `{"version","note","signature"}`,
+and is offered at a hello, and in a 426 for a body that reports a Mac `os`, under the
+same rules as [Updates](#updates): active, a valid version below the release, the
+prerelease rule, a group below the stage. For a Mac the release's own version and its
+note's `released` time are used (the group is the first 4 bytes of SHA-256 of
+`<Mac release version>:<workspace>:<device id>`, and the stages count from the Mac
+note's time). A Mac is never offered the Windows release, and a PC that is not a Mac is
+never offered the Mac one. A Windows PC's answer is byte for byte what it is without the
+Mac secrets. `ringUpdates` stays Windows-only: both of its queries leave out PCs whose
+`os` starts with `macOS `, and a Mac takes the update at its next check-in (6 hours with
+the doorbell up, 5 minutes without).
+
+### How a Mac takes an update
+
+The Mac app (`mac-agent/app/src/update.rs`, `mac-agent/core/src/download.rs`) follows the
+Windows app's rules and numbers, with what differs for a bundle on macOS.
+
+- **Which offers.** The `update` of a check-in's 200 or of a 426. The Mac checks the signature
+  over the note's exact bytes against the key built in (`release-key.pub`), the note's form, an
+  outer `version` equal to the note's, a version newer than its own by SemVer, and one that has
+  not failed its trial on this Mac. It does nothing while a session runs or the answer points to
+  one, while a trial is open, or for the same version within an hour of a failed download or
+  check.
+- **The download.** Only from the note's `url` on `https://github.com/`. A redirect is followed
+  only to `https://objects.githubusercontent.com` or `https://release-assets.githubusercontent.com`,
+  at most 5 times. A declared length other than the note's `size` is refused, the body is cut off
+  past it, and the file is kept only with exactly the note's size and SHA-256 (read back from disk
+  once written). The package is written new, only for root, into a new folder under the data
+  folder's `staging/`, and removed on any failure.
+- **The checks.** `pkgutil --expand-full` expands the package there. The app in its payload
+  (`Support-component.pkg/Payload/Applications/Support.app`) must be a real folder with no link
+  that leads out of it, with bundle id `io.github.sukardaddy.supportmcp`, executable `support`
+  and `CFBundleShortVersionString` equal to the note's version. Its files are given to root
+  with no write for others. Then `codesign --verify --strict` and the Security framework
+  (`SecStaticCodeCheckValidity` with strict validation, all architectures and links held to the
+  bundle) must both pass against the designated requirement of the app that runs now. A
+  self-signed release's requirement names its certificate, so only an app signed by the same
+  identity is taken, and macOS keeps the Screen Recording and Accessibility grants it ties to
+  that requirement. The package's own scripts never run, and the launchd property lists are not
+  replaced: an update replaces the app only.
+- **The switch.** Under the lock `update.lock`, and again only when no session runs, the Mac
+  writes the trial to `update.json`, swaps the new app into `/Applications/Support.app` in one
+  step (`renamex_np` with `RENAME_SWAP`, so the path is never empty), moves the old app to
+  `previous/Support.app` in the data folder, and loads the watcher: a one-shot LaunchDaemon
+  (`io.github.sukardaddy.supportmcp.update`, property list in /Library/LaunchDaemons for the
+  trial, so a restart of the Mac starts it again) that runs `support update-watch --restart`
+  from the old app's copy. The watcher restarts the service (`launchctl kickstart -k`) and the
+  helper in each signed-in session, and ends any other process of the old copy. Any failure
+  before the watcher is loaded puts the old app back and closes the trial.
+- **The trial.** The new service records that it started and moves the deadline to at least 240
+  seconds from its own start. A check-in answer (200 or 202) or a 401 commits: the trial closes, the watcher
+  is unloaded, and `previous/` keeps the old app as the last good one. A 426 or any other 4xx
+  records the version as failed and asks the watcher to roll back at once. No answer or a 5xx
+  says hello again every 30 seconds, and commits from 90 seconds before the deadline. The
+  watcher rolls back a trial still open at its deadline, once it has itself watched for 240
+  seconds (or after 480 whatever the deadline says), which covers a version that cannot start at
+  all. A rollback records the version as failed first, swaps the old app back, deletes the failed
+  one, adds "Support couldn't update to version X, so it went back to version Y." to the
+  history, and restarts the service and the helpers. With no old copy to go back to, the trial
+  ends on the new version. At most 20 failed versions are kept, and a failed version is never
+  downloaded again.
+- **At start.** The service reads `update.json` before it checks in, as the Windows service does:
+  its own trial begins (and the watcher is loaded again if it is not running); a trial away from
+  its own version that never finished is closed (the new version failed only if it ran); a
+  rollback decided but not finished is handed to the watcher; and a record about other versions
+  more than 10 minutes past its deadline is cleared. A Mac that is not set up, removed or expired
+  never checks in, so its trial commits at once. An uninstall waits for an open trial, unless it
+  is more than 10 minutes past its deadline.
+
+`update.json` (root's, 0600) is
+`{"failed":[...],"trial":{"phase":"trial"|"rollback","from_version","version","deadline","started"},"last_error":{"version","reason","at"}}`,
+times in Unix ms. `last_error` says why the last offer was not taken, for a person reading the
+file; nothing acts on it. A damaged file counts as empty, and one that cannot be read now is
+never written over.
+
+### A Mac on the wire
+
+The Mac app speaks the same protocol 1 as the Windows one, over the same addresses, with no new required field.
+What differs:
+
+- `os` is always `macOS <ProductVersion> (<BuildVersion>)`, cut to 100 characters. The relay tells a Mac by it
+  ([Updates for a Mac](#updates-for-a-mac)) and shows it as the PC's system in `device_list` and the technician app.
+- Its session hello is `{"type":"hello","machine":"<ComputerName>","user":"<console user or empty>","ps":"",
+  "os":"macOS <version> (<build>)","agent":"macos-app-1","version":"<app version>","elevated":<true when the service runs as root>,
+  "caps":["screen","lanes","uia"(,"full")],"control":"full"|"normal"}`. `screen`, `lanes` and `uia` are always there once the Mac
+  is set up, so the caps never change in a session (a new hello would fail the commands in flight). When no screen helper is
+  running or a permission is missing, the Mac answers the screen frame itself with an error that says what to allow in System
+  Settings, Accessibility for `ui_tree` and `ui_act` included. `full` is added only when its control is `full`.
+  The relay holds two signals for a platform, the hello's `agent` and the `os` text, and they must agree: a hello whose `agent`
+  starts with `macos-` but whose `os` does not start with `macOS `, or the other way round (a Windows hello carries no `os`), is
+  400 `agent and os disagree` and attaches nothing.
+- The relay forwards `block_input`, `send_sas` and the `control` frame (`request_full_control`) as it does to any app, and the
+  Mac refuses them: `block_input is not available on a Mac`, `send_sas is not available on a Mac`, and `a Mac cannot raise its control in a session: ...`. The relay itself refuses `as:"system"` under limited control.
+  `install_program` and `uninstall_program` on a saved Mac follow the Mac's checks ([Programs on a Mac](#programs-on-a-mac)): the
+  relay picks them when the stored `agent` from the hello starts with `macos-`.
+- The rules a Mac receives are its own platform's ([What a PC is told](#what-a-pc-is-told)).
+
+### One-off links for Macs
+
+A one-off link serves a Mac and a Windows PC alike: `session_create` takes no new argument, and `/j/<code>?client=app`
+shows one page. Its "On a Mac" section (English and Hebrew) offers the join app's .zip (the Mac release note's `url` with
+`.pkg` replaced by `.zip`; no link when there is no Mac release or the url does not end in `.pkg`), a
+`supportmcp://join?code=<code>` button, the code in large type, and a line saying it needs an Apple silicon Mac with macOS 14
+or later. The join app is `Support Join.app` (bundle id `io.github.sukardaddy.supportmcp.join`), separate from the saved
+Mac's app, so its permissions never mix with it.
+
+- The app calls `POST /j/<code>/redeem` ([HTTP surface](#http-surface)). It first sends `{"preview":true}` to show the
+  person the relay and the session's label, then `{}` to use the code up. The Session stores that the code was used up
+  through this route (`consumed_via: redeem`) and the redeem asks for `windows_mode: app`, so the existing key check on
+  `/agent` and the wrong-client guard apply as they do to the downloaded exe. A code used up by the button cannot be
+  redeemed, and the other way round.
+- The session runs as the app of a link session: `X-Attach-Key`, caps `screen`, `lanes`, `uia`, `control: "normal"`. It never
+  has full control and never an administrator password or a root service. `power` and `programs` are refused with
+  `not_saved_pc`, `request_full_control` with the Mac's own error.
+- **Decline.** A link session of a Mac accepts `{"type":"decline","reason":"declined"}` in `consumed` (before the hello) and in
+  `attached`, when the code was used up through redeem or the stored `agent` starts with `macos-`. The session ends with reason
+  `declined`. A Windows link session still gets 400.
 
 ## Sign-in (`/auth/*` and `/account`)
 
@@ -1213,7 +1389,7 @@ sent before `hello`, answered `{"type":"end"}`, and the session ends with that
 reason. After a `hello` only `nobody` and `busy` are taken: a PC that restarts during a
 limited session and finds its user signed out sends `nobody`, and one that finds
 several Remote Desktop users to choose from sends `busy`. Anything else (another
-reason, `declined` after a `hello`, on a link session) is 400.
+reason, `declined` after a `hello`) is 400, and so is any decline on a Windows link session. A Mac's link session is the exception: [below](#one-off-links-for-macs).
 A `hello` with `control: "full"` for a PC the record says is limited is 403 and
 changes nothing. `welcome` adds `"driver":"<identity>"`. Every poll answer for a
 saved-PC session, whether idle, a command frame or an end, carries `"driver"`, so the corner
@@ -1594,8 +1770,9 @@ for the deployment's. `hours` is `null` (no business hours) or an object whose k
 (a day left out has none), each `["HH:MM","HH:MM"]` with the end after the start; the end may be
 `24:00`. An action value is `allow`, `approve`, `approve_in_hours` (approve inside business hours,
 allow outside), `outside_hours` (refuse inside business hours, allow outside) or `never`. The two lists
-hold at most 50 entries each; a program is 1 to 100 characters, a folder an absolute local path
-(`C:\...`, no `<>"|?*`, no `.` or `..` part) of at most 260. Entries are trimmed, free of control
+hold at most 50 entries each; a program is 1 to 100 characters, a folder an absolute local path of at most 260:
+a Windows one (`C:\...`, no `<>"|?*`, no `.` or `..` part, not a whole drive) or a Mac one (one leading `/`, not the `//`
+of a network path, no `.` or `..` part, not `/` itself; `<>"|?*` are legal in a Mac name). Entries are trimmed, free of control
 characters, and de-duplicated ignoring case. A team's document is whole: a field left out takes its
 default. An hour rule needs `hours`, else 400. Defaults, for a team with no row and for the PC before its
 first answer: `restart`, `shutdown`, `install` and `uninstall` are `approve`, `close_program` is
@@ -1678,7 +1855,11 @@ its site, the team's row and the customer's row):
 | `hours_until` | the end of that 8-day horizon, Unix seconds. Past it every moment counts as business hours |
 | `server_time` | the relay's clock, Unix seconds |
 
-A waiting PC gets none of them. The relay turns hours into UTC spans (across daylight saving changes: a time the clock
+A waiting PC gets none of them. `protected_folders` is cut to the PC's platform before the tag is made: a Mac (stored
+`os` starting with `macOS `) gets only the entries that start with `/`, and every other PC only the rest, so a Mac folder
+never protects the same-looking path on Windows and the reverse. The check-in and the Session's read of the rules both
+use this, so a PC's `rules_tag` is the tag its Session decides with. A Windows PC in a team with no Mac folders gets
+byte for byte the rules and tag it got before. The relay turns hours into UTC spans (across daylight saving changes: a time the clock
 never shows lands just after the gap, a time it shows twice is the first), so the PC needs no time zone data.
 `session_status` of a saved-PC session adds `approval` (below), and `rules` (the effective document) when asked by the
 `session_status` tool.
@@ -1713,6 +1894,16 @@ The relay compares paths as written. The PC also expands short names and follows
 A protected folder must be a folder: a whole drive (`C:\`, `d:/`) is refused when the rules are saved (400 `bad_request`, `not a whole drive`),
 since it would refuse every file and installer of the PC.
 
+A Mac's paths begin with `/` (one slash, not `//`) and are judged by the same order. Under `decide`, such a path is inside a folder
+by the same whole-component rule, ignoring case, with `.` and `..` resolved from the root (a `..` may take away the first
+component, since a POSIX path has no drive), and a drive-letter path is never inside a Mac folder, nor the reverse. A path inside
+`/Applications/Support.app` or `/Library/Application Support/SupportMCP` is `protected_folder` whatever the lists say, as the Windows
+app's own folder is. `/` itself is refused as a protected folder (`not the whole disk`). The Mac cases are the `decide_posix` array of
+`test/fixtures/rules-cases.json`: the relay runs them in `test/rules.test.js`, and the Windows app's `decide` and `installers`
+arrays are unchanged and are the only ones it reads. Names are compared in NFC as well as without case, and `/private/var`,
+`/private/tmp` and `/private/etc` are the same as `/var`, `/tmp` and `/etc` (on a Mac those are links to them), so a folder written
+either way covers both spellings. Which folders reach which PC is in [What a PC is told](#what-a-pc-is-told).
+
 `install_program` runs installers, never another tool by another name. Before anyone is asked, on the relay and again on the PC
 (`installerProblem`, `installArgsProblem`, the shared `installers` cases of `rules-cases.json`): `path` must be a local absolute
 path (a drive letter and a separator; no UNC, device or stream name) of a `.msi`, `.msu` or `.exe` file; not in a `Windows` folder
@@ -1744,6 +1935,47 @@ ask the Job how many processes remain, `detail` says so. These are plain errors 
 raw-command screen over the path and arguments (below), so a restart or shutdown verb, a protected name or the Support app named
 there is refused. An `.msi` runs through `msiexec /i`, an `.msu` through `wusa.exe`, an `.exe` as given.
 
+#### Programs on a Mac
+
+A session whose stored `agent` (from the hello, which must agree with the `os`) starts with `macos-` gets the Mac's checks for
+`install_program` and `uninstall_program`; any other client gets the Windows ones above, unchanged. The relay checks, before anyone
+is asked (`localAbsolutePath(path, 'mac')`, `installerProblemMac`, `installArgsProblemMac`, the shared `installers_posix` cases of
+`rules-cases.json`, which the Mac client runs too): `path` is a path from `/` with no `..` part, no NUL and at most 1,000
+characters, of a `.pkg` or `.mpkg` package, a `.dmg` disk image or a `.zip` (any case), not inside `/System`, `/usr`, `/bin`,
+`/sbin` or `/Library/Apple` (compared as a Mac path, so `//System` and `/SYSTEM` count); and `args` is empty. The folder check of
+`decide` then runs on the path as for Windows, so `/Applications/Support.app` and Support's data folder are refused there.
+`uninstall_program` takes `program_id` `bundle:<bundle id>` (from `list_programs`). `bundle:io.github.sukardaddy.supportmcp` and
+the join app's `bundle:io.github.sukardaddy.supportmcp.join` are `protected_program` on any PC (`isAppProgramId`), and so is any
+`bundle:com.apple.` id on a Mac. A protected program matches the app's name from the last `list_programs`, as on Windows, or its
+bundle id (without `bundle:`), so `Rectangle` and `com.knollsoft.Rectangle` both protect Rectangle and the relay refuses before an
+approval is spent. `decide` itself is unchanged: the Session calls it once per name.
+
+On the Mac, as root (full control only):
+
+- **Install.** The path is resolved (`realpath`, NFC) and checked again by the same rules, and against the protected folders with
+  links resolved. The file is copied, without following a link, into a new folder only root can open under
+  `/Library/Application Support/SupportMCP/staging/`, and only that copy is used from then on. Gatekeeper must accept it, or the
+  call is refused with Gatekeeper's reason: `spctl --assess --type install` for a package, `spctl --assess --type execute` for an
+  app. A package runs through `installer -pkg <copy> -target /`. A disk image is attached with `hdiutil attach -nobrowse -readonly
+  -noautoopen -mountrandom` into a root-only folder (one that asks to accept a license is refused) and always detached. A `.zip` is
+  expanded with `ditto -x -k` into the staging folder, after a check of the zip's own directory: no absolute name, no `..`, no
+  name twice, no entry inside a link of the zip, and local headers that match the directory. A disk image or zip must hold
+  exactly one app at its top and no package, or (a disk image only) exactly one package and no app, which is then checked by
+  Gatekeeper and run; anything else is refused with what was found. The app must be a real folder, not a link, and no link
+  inside it may lead out of it, followed through the app's own links. It is copied with `ditto` into the staging folder, given to
+  root with no write for others and no setuid or setgid bit, checked by Gatekeeper there, and moved into `/Applications` in one
+  step: swapped with an older copy (`renamex_np` with `RENAME_SWAP`, and swapped back if what came out is not the folder that was
+  checked), or put there only if nothing is there (`RENAME_EXCL`). The old copy goes with the staging folder. An app whose name or
+  bundle id is Support's, the join app's or a protected program's, or that would replace one of those or one of Apple's apps, is
+  refused. A file with a second hard link is refused, and so is an installer over 16 GB. The answer is `{ok:true, exit_code,
+  detail}`: `exit_code` is the installer's code (0 for an app copied in), and `detail` says what was installed where.
+- **Uninstall.** Only an app in `/Applications` (or a plain folder in it) with that bundle id. It is asked to quit, and ended after
+  10 seconds. The app is then moved to `/Library/Application Support/SupportMCP/removed/<bundle id>-<time>/`, which only root can
+  open, and the service deletes such folders after 7 days. Then `pkgutil --forget` runs for each package receipt that lists at
+  least one file and all of whose files sit inside that app (whole path parts, from the receipt's volume and install location).
+  The answer is `{ok:true, exit_code:0, detail}`: `detail` says where the app went and that support files in each person's
+  `~/Library` stay.
+
 ### The tools
 
 `restart_pc`, `shutdown_pc`, `install_program`, `uninstall_program` and `close_program` act on the PC, and
@@ -1756,8 +1988,8 @@ refused as for `run`. `list_programs` is not decided and carries no tag.
 |---|---|---|---|
 | `restart_pc`, `shutdown_pc` | `session_id`, `delay_s?` (5 to 600, default 30; a value outside is clamped) | `{ok:true, at}`: `at` is when the action will happen, Unix seconds. The answer comes before the PC acts. A second one while one waits is `busy` | `restart`, `shutdown` |
 | `list_programs` | `session_id` | `{installed:[{id,name,version,publisher}], running:[{name,pid,session}]}` | none |
-| `install_program` | `session_id`, `path` (absolute, at most 1,000 characters, an installer), `args?` (at most 1,000), `timeout_s?` (10 to 600, default 300) | `{ok:true, exit_code}` | `install`, and the folder check on `path` |
-| `uninstall_program` | `session_id`, `program_id` (from `list_programs`, at most 200), `timeout_s?` | `{ok:true, exit_code}` | `uninstall`, and the program check |
+| `install_program` | `session_id`, `path` (absolute, at most 1,000 characters, an installer: `.msi`, `.msu` or `.exe` on Windows, `.pkg`, `.mpkg`, `.dmg` or `.zip` on a Mac), `args?` (at most 1,000; none on a Mac), `timeout_s?` (10 to 600, default 300) | `{ok:true, exit_code}`, with `detail` on a Mac | `install`, and the folder check on `path` |
+| `uninstall_program` | `session_id`, `program_id` (from `list_programs`, at most 200; `bundle:<bundle id>` on a Mac), `timeout_s?` | `{ok:true, exit_code}`, with `detail` on a Mac | `uninstall`, and the program check (name or bundle id on a Mac) |
 | `close_program` | `session_id`, `name` or `pid` (one of the two), `force?` (boolean, default false) | `{ok:true, closed}` | `close_program`, and the program check |
 
 An error result is `isError` text that starts with a code, then a sentence: `<code>: <sentence>`. Codes:
@@ -2178,7 +2410,7 @@ text content item, not JSON-RPC errors.
 
 | Tool | Args | Returns (text content, JSON) |
 |---|---|---|
-| `session_create` | `label?` string, `windows_mode?` (`app` default, `powershell`; deprecated aliases `legacy`, `standard`) | `app`: `{session_id, windows_mode, download_url, one_liner, code_expires_at}` with `download_url` = `<origin>/j/<code>?client=app` and one-liner = `Start-Process '<download_url>'`. `powershell`: `{session_id, windows_mode, one_liner, code_expires_at}` with one-liner = `irm <origin>/j/<code> \| iex`. An unknown mode is a tool error and creates nothing. |
+| `session_create` | `label?` string, `windows_mode?` (`app` default, `powershell`; deprecated aliases `legacy`, `standard`) | `app`: `{session_id, windows_mode, download_url, one_liner, code_expires_at}` with `download_url` = `<origin>/j/<code>?client=app` and one-liner = `Start-Process '<download_url>'`. The same link serves a Mac: its page offers Support Join, which redeems the code ([One-off links for Macs](#one-off-links-for-macs)); `session_status` `client_agent` starts with `macos-` for a Mac. `powershell`: `{session_id, windows_mode, one_liner, code_expires_at}` with one-liner = `irm <origin>/j/<code> \| iex`. An unknown mode is a tool error and creates nothing. |
 | `session_list` | — | sessions from the caller's workspace's Registry with state + expires_at + machine |
 | `session_status` | `session_id`, `log_tail?` (default 20) | state, `windows_mode` (`app` or `powershell`), machine, user, expires_at, startup_expires_at, attached now?, `client_version` (the `version` of the last hello when it sent a valid one, else its `agent` string), `client_agent` (the `agent` string of the last hello, or `null`; it names the protocol generation), last log rows; `app` sessions add `elevated` (`true`, `false`, or `null` when the app did not report it), `control` (`full`, `normal` or `null`), `caps` (array), `desktop` (`default`, `secure`, `unknown` or `null`), `paused_until` and `input_blocked_until` (Unix ms while in the future, else `null`); a saved PC's session adds `device_id`, `driver`, `approval` (an action waiting for approval, or `null`) and `rules` (the effective rules for the PC) |
 | `run` | `session_id`, `command`, `timeout_s?`, `as?` (`user` default; `system` needs full control and is refused otherwise) | exit_code (null if timed out), stdout, stderr, timed_out |
@@ -2186,8 +2418,8 @@ text content item, not JSON-RPC errors.
 | `get_file` | `session_id`, `path`, `offset?`, `length?` | data_b64, size, eof |
 | `restart_pc`, `shutdown_pc` | `session_id`, `delay_s?` (5 to 600, default 30) | `{ok:true, at}` (Unix seconds), answered before the PC acts. Saved PCs only; follows the team's rules and may wait up to 5 minutes for an approval. See [Rules and approvals](#the-tools) |
 | `list_programs` | `session_id` | `{installed:[{id,name,version,publisher}], running:[{name,pid,session}]}`. Saved PCs only; the rules never refuse it |
-| `install_program` | `session_id`, `path`, `args?`, `timeout_s?` (10 to 600, default 300) | `{ok:true, exit_code}`. Saved PCs only; follows the rules |
-| `uninstall_program` | `session_id`, `program_id`, `timeout_s?` | `{ok:true, exit_code}`. Saved PCs only; follows the rules |
+| `install_program` | `session_id`, `path`, `args?` (Windows only), `timeout_s?` (10 to 600, default 300) | `{ok:true, exit_code}`. Saved PCs only; follows the rules. A Mac takes a `.pkg`, `.mpkg`, `.dmg` or `.zip` |
+| `uninstall_program` | `session_id`, `program_id`, `timeout_s?` | `{ok:true, exit_code}`. Saved PCs only; follows the rules. A Mac's ids are `bundle:<bundle id>` |
 | `close_program` | `session_id`, `name` or `pid`, `force?` | `{ok:true, closed}`. Saved PCs only; follows the rules |
 | `session_end` | `session_id` | `{ended:true}`; sends `end` to agent first |
 | `device_list` | `site?` (an id), `status?` (`active` or `pending`), `after?` (an id) | `{devices:[...], next, untrusted_text}`: the team's device shape plus `online` (true while the PC's doorbell is connected; false when the Registry cannot be read), from one Registry request per call. Names, contacts and custom field values come from people and are untrusted data |
@@ -2558,7 +2790,7 @@ never update themselves.
 10. App mode: `session_create` with no `windows_mode` returns a `download_url`.
     Opening or refreshing that page leaves `session_status.state` at `pending`.
     The button downloads `remote-support-<sid8>.exe` once, the state becomes
-    `consumed`, a second click shows "Check your downloads", and the app attaches
+    `consumed`, a second click shows "This support link was already used", and the app attaches
     over `/agent` after the customer clicks Allow and then Yes in the UAC prompt (the service's `hello` says `control: full`), or Allow in the fallback dialog (`control: normal`). `windows_mode: "legacy"` and
     `"standard"` behave as `app` and `powershell`.
 

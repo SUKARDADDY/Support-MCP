@@ -62,8 +62,10 @@ twice and compare the type names in the metadata.
 `node --test` fails when the source or manifest hash in the bundle no longer
 matches the files, so it catches a source change that was committed without a
 rebuild. It cannot tell whether `exe_b64` was compiled from that source. The
-`windows-app` job in `.github/workflows/test.yml` checks that, on every push and
-pull request, on a GitHub-hosted `windows-latest` runner:
+`windows-app` job in `.github/workflows/test.yml` checks that, on every push to
+`main` or a release tag, every pull request from this repository and every manual run,
+on our self-hosted Windows VM runner (labels `self-hosted, Windows, X64, laptop-win`),
+never on a GitHub-hosted one:
 
 1. It fetches the .NET Framework 4.5.2 reference assemblies with
    `scripts/fetch-net452-refs.ps1`. The script fails unless the downloaded
@@ -369,6 +371,43 @@ release signed long before its deploy would skip them.
    `app_version`) and end the sessions on a PC below 1.0.0 if the team's rules
    matter for them, or let them end on their own.
 
+   **A Mac release** has its own note, signed by the same key and the same
+   offline step, but it is not part of the Windows deploy. The Mac has its own
+   version line, starting at 1.1.0 and unrelated to the relay's `VERSION`, and its own
+   tags, `mac-v<version>`. Follow [Releasing the Mac app](#releasing-the-mac-app):
+   the `mac-release` workflow builds `Support-<version>.pkg` and `Support-<version>.zip`
+   (Support Join) and attaches both to the GitHub release `mac-v<version>`. Keep the zip
+   there: the one-off link page links it at the note's URL with `.pkg` replaced by `.zip`,
+   so a release without it shows customers a broken download link. Then sign the package:
+
+   ```sh
+   wl-paste | node scripts/sign-release.mjs --product mac --version <version> --file Support-<version>.pkg \
+     --url https://github.com/<owner>/<repo>/releases/download/mac-v<version>/Support-<version>.pkg \
+     --out release-files-mac
+   wl-copy --clear
+   ```
+
+   It checks that the file is a macOS installer package named for `--version` and
+   that the URL is the GitHub release URL of that version's `mac-v` tag, builds the six-line note
+   (`support-mcp-mac-release 1`, version, SHA-256, size, released, url), signs it
+   and checks the signature against `release-key.pub`. It prints
+   `MAC_RELEASE_NOTE=<the note in base64>`, `MAC_RELEASE_SIGNATURE=<signature>` and
+   the note, and `--out` writes the package, the note and the signature. Set both
+   as Worker secrets (each `secret put` deploys a new version of the Worker):
+
+   ```sh
+   npx wrangler secret put MAC_RELEASE_NOTE        # paste the base64 value
+   npx wrangler secret put MAC_RELEASE_SIGNATURE   # paste the signature
+   ```
+
+   They are secrets and are not in `wrangler.toml`: an empty `[vars]` entry is
+   reset on every deploy, so a Windows-only deploy would drop a Mac release that
+   lived there. A secret stays until it is changed. With either one missing or
+   malformed the relay offers no Mac update and `/install` has no Mac section.
+   A Mac release is offered by the same rules and stages as the Windows one, from
+   its own `released` time; `ringUpdates` never rings a Mac, so a Mac takes the
+   update at its next check-in.
+
 `UPDATE_ROLLOUT` controls who is offered the release: empty follows the stages,
 `pause` (or `0`) offers nothing at once, also in the 426 answer, and a whole
 number 0 to 100 pins that share of PCs. Set it with `--var
@@ -405,6 +444,79 @@ the same bundle. If you build your own app, make your own key the same way, put
 its public key in `release-key.pub` and in `ReleaseKey.ProjectKey`, rebuild the
 app, and sign with your key. A relay that serves a bundle the project key did
 not sign offers PCs nothing they will take.
+
+### Releasing the Mac app
+
+A Mac release is built and signed with the app's code signing identity by
+`.github/workflows/mac-release.yml`, and its update note is signed offline with the
+release key, as above. Neither key is ever in the other's place: the workflow never
+sees the release key, and the code signing identity never leaves GitHub's
+`mac-release` environment and the maintainers' Bitwarden.
+
+**Once, before the first release** (approved call 1: a self-signed identity now, a
+Developer ID later):
+
+1. Make the identity: a self-signed certificate for code signing, and its key, in a
+   `.p12` that macOS can import. With OpenSSL 3, pass `-legacy` to `pkcs12 -export`
+   (macOS's `security import` cannot read its newer default):
+
+   ```sh
+   cat > cert.cnf <<'CNF'
+   [req]
+   distinguished_name = dn
+   prompt = no
+   x509_extensions = ext
+   [dn]
+   CN = Support-MCP Mac release
+   [ext]
+   basicConstraints = critical, CA:false
+   keyUsage = critical, digitalSignature
+   extendedKeyUsage = critical, codeSigning
+   subjectKeyIdentifier = hash
+   CNF
+   openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -config cert.cnf -keyout key.pem -out cert.pem
+   openssl pkcs12 -export -legacy -inkey key.pem -in cert.pem -name "Support-MCP Mac release" -out identity.p12
+   openssl x509 -in cert.pem -noout -fingerprint -sha256
+   ```
+
+   Keep `identity.p12` and its password in Bitwarden, then delete `key.pem` and
+   `identity.p12` from disk. Every release must use this same identity: macOS ties
+   the Screen Recording and Accessibility permissions to it, and an installed Mac
+   takes an update only when it is signed by the same certificate.
+2. In the repository's settings, make the environment `mac-release`. Limit it to
+   the tags `mac-v*` (deployment branches and tags), and add a required reviewer if
+   you want a second look before each release. Add two secrets, `MAC_SIGNING_P12`
+   (`base64 -i identity.p12`) and `MAC_SIGNING_PASSWORD`, and one variable,
+   `SUPPORT_JOIN_RELAY_ORIGIN`: the production relay, `https://<host>`, the only
+   relay `Support Join.app` will join.
+3. Put the certificate's SHA-256 fingerprint in [SECURITY.md](../SECURITY.md#the-mac-apps).
+
+**Each release:**
+
+1. Set the version in `mac-agent/app/Cargo.toml` and `mac-agent/core/Cargo.toml`
+   (and the two entries in `mac-agent/Cargo.lock`), add a `[Mac <version>]` entry to
+   the CHANGELOG, and merge.
+2. Tag the merge commit and push the tag: `git tag mac-v<version> && git push origin
+   mac-v<version>`. (Or run the workflow by hand with the version: it then tags the
+   commit it runs on.) The workflow checks that the tag is the crates' version, runs
+   the tests, builds and signs `Support.app`, `Support-<version>.pkg` and `Support
+   Join.app`, checks the signatures, the architecture and that the release key (and
+   nothing of the update test) is built in, and attaches `Support-<version>.pkg` and
+   `Support-<version>.zip` to the GitHub release `mac-v<version>`, which it never marks
+   as the latest (the technician app's updater reads the latest release). The run's
+   summary lists each file's size and SHA-256, the certificate's fingerprints and the
+   signing command.
+3. Download `Support-<version>.pkg` from the release, check its SHA-256 against the
+   summary, and sign its note with the release key from Bitwarden, as above:
+   `node scripts/sign-release.mjs --product mac --version <version> --file
+   Support-<version>.pkg --url https://github.com/<owner>/<repo>/releases/download/mac-v<version>/Support-<version>.pkg
+   --out release-files-mac`, with the key on stdin.
+4. Attach `Support-<version>.note` and `Support-<version>.note.sig` from
+   `release-files-mac` to the same release, so anyone can check the package.
+5. `npx wrangler secret put MAC_RELEASE_NOTE` and `npx wrangler secret put
+   MAC_RELEASE_SIGNATURE` with the two values it printed (each `secret put` deploys a
+   new version of the Worker), then deploy as usual. Macs take the update at their
+   next check-in, by the stages, counted from the signing time.
 
 ## Develop and test
 
@@ -615,6 +727,207 @@ install: everything must still go from the PC, and the last window must say the
 team will still see the PC until they remove it. Finally, start a one-off
 full-control session on a paired PC and check both work and clean up
 independently.
+
+### Mac agent core
+
+`mac-agent/` is the Mac client's Rust workspace. Its first member, `core` (crate
+`support-core`), holds everything that does not touch macOS: the relay's wire for a saved
+Mac (pair, check in, the doorbell), the long-poll session client with its two lanes, the
+team's rules and the raw-command screen, the signed release note, the key-name parser and
+the screen maths. It talks to the operating system only through a `Platform` trait. The
+Mac app (`app`, below) supplies the real one. The core's own fake runs commands with
+`sh -c` and serves one fixed JPEG, so all of it runs on Linux.
+
+The toolchain is pinned in `mac-agent/rust-toolchain.toml` and in the `mac-agent-core` job
+of `.github/workflows/test.yml`. Change both together. Every dependency is pinned with
+`=`, and `Cargo.lock` is committed, so `--locked` is the rule. Install Rust with rustup
+in your home folder (`rustup toolchain install 1.99.1 --profile minimal --component clippy`).
+
+```sh
+cd mac-agent
+cargo test --locked                           # unit tests, the shared rules cases, the note vectors
+cargo clippy --locked --all-targets -- -D warnings
+scripts/clippy-macos.sh                       # the Mac-only code too, from Linux (needs zig)
+cd .. && npm ci --ignore-scripts && node mac-agent/e2e/run.mjs
+```
+
+A plain `cargo clippy` on Linux skips `app/src/mac/` and the two Mac binaries, because they
+compile only for macOS. `mac-agent/scripts/clippy-macos.sh` lints them for
+`aarch64-apple-darwin` with warnings denied. It adds that target to the pinned toolchain
+when missing and makes a throwaway C compiler from zig for `ring` (`zig cc -target
+aarch64-macos`), since nothing is linked. It finds zig as `$ZIG`, then `zig` on `PATH`,
+then the `ziglang` Python package (`python3 -m pip install --user ziglang`). Extra cargo
+arguments, such as `--features preview-permissions`, go through. On a Mac it runs the same
+clippy without zig.
+
+`cargo test` reads `test/fixtures/rules-cases.json` at test time and runs every `decide`
+case except the two marked `"scope":"relay"` (the relay compares short names and relative
+paths as plain strings, which the Mac never sees), and every `decide_posix` case. The
+timing tests use tokio's paused clock and a scripted relay; the doorbell tests use a real
+WebSocket on loopback with short timings. `core/tests/data/vectors.json` holds the Mac
+release notes, version orderings and rules tags the relay's own code makes. Regenerate it
+with `node mac-agent/core/tests/data/make-vectors.mjs` after changing `src/release.js` or
+`src/rules.js`. It signs with a key made on the spot and thrown away.
+
+`mac-agent/e2e/run.mjs` builds `support-core-e2e`, starts the real relay under `wrangler
+dev` on a free loopback port with a local database and `DEV_SKIP_ACCESS=1`, and removes
+its own state folder at the end. It makes a pairing code through the team API, lets the
+client pair and check in as an active macOS saved PC, then calls MCP over HTTP: connect,
+`run`, a 1 MB `put_file` and `get_file`, `screenshot`, the Mac's own refusals, a power
+action, and `session_end`. Then it covers the one-off link for a Mac: `session_create`, the
+redeem route's refusals, the core's redeem client joining with `Auth::Attach`, a command, the
+Windows download button on a fresh code, and "Don't allow" ending a second session as
+declined. It exits non-zero on the first failed check.
+
+### Mac app
+
+`mac-agent/app` (crate `support-mac`, binary `support`) is the Mac app. One binary has
+several roles, chosen by its first argument (`app/src/role.rs`):
+
+| Role | Runs as | Does |
+|---|---|---|
+| `device-service` | root, from the LaunchDaemon | pairs, checks in, keeps the doorbell, hosts sessions, and serves the helpers' socket |
+| `helper` | the signed-in person (or root at the login window), from the LaunchAgent | screenshots, input, the question before a session, the corner window, the menu bar item, the setup window and the permission window |
+| `setup`, `uninstall` | an administrator (`sudo support setup --link <link> --name <name> --access ask\|any --control full\|limited`, `sudo support uninstall`) | the same requests the windows send |
+| `file-op`, `run-as` | root, which drops to the person first | files under limited control, and `run` as the person through `launchctl asuser` |
+| `fda-probe` | root, started by the service | opens (never reads) a file only Full Disk Access allows, and exits 0 granted, 1 refused, 3 unclear |
+| `update-watch` | root, from the old app's copy in the data folder, by launchd | watches an update's trial: restarts the service and the helpers after a switch, and rolls back when the new version asks or misses its deadline ([Mac updates](#mac-updates)) |
+
+The service and its helpers talk over `/var/run/io.github.sukardaddy.supportmcp/helper.sock`
+(the folder is root's and 0755, the socket 0666). Every connection is checked before
+anything it sent is read: the peer's code must satisfy the service's own designated
+requirement, its executable must be `/Applications/Support.app/Contents/MacOS/support`,
+and its uid must be the person at the console or root. Messages are a 4-byte length and
+JSON, at most 1 MiB, read strictly. Setup and uninstall also need an administrator's
+authorization, which the service checks itself.
+
+Everything that does not need macOS (the framing, the messages, the peer decision, the
+service with a fake `Os`, root's file access, the property lists, power and programs) is
+tested on Linux with `cargo test`. The macOS code (`app/src/mac/`) only type-checks
+there. To check it on Linux, add the target (`rustup target add aarch64-apple-darwin`)
+and run `cargo check --target aarch64-apple-darwin -p support-mac`. The `ring` crate
+compiles C for the target, so this needs a C compiler that can target macOS; `zig cc`
+works. The `mac-agent-macos` job in `.github/workflows/test.yml` is the real check: on a
+GitHub-hosted `macos-15` runner it runs the workspace's tests, lints for macOS, makes a
+throwaway self-signed signing identity in a temporary keychain, builds and signs the app
+and the package with it, and checks the result.
+
+`mac-agent/packaging/` holds `Info.plist` and `Info-join.plist`, the two launchd property
+lists, the empty entitlements, the package's distribution and scripts, and `build.sh`, which
+builds `Support.app`, `Support-<version>.pkg` and `Support-<version>.zip` (the join app) on a
+Mac:
+
+```sh
+SUPPORT_SIGN_IDENTITY="<identity name or SHA-1>" SUPPORT_JOIN_RELAY_ORIGIN=https://<relay> \
+    mac-agent/packaging/build.sh [out dir]
+```
+
+The app is signed with the hardened runtime and no entitlements. The package installs only
+on Apple silicon with macOS 14 or later, puts the app at `/Applications/Support.app` and
+nowhere else, and starts the service and the helper. The property lists are generated by
+`app/src/plists.rs`, and a test fails when the committed files differ.
+
+### Mac permission window
+
+`app/src/permissions.rs` holds what does not need macOS (and is tested on Linux): the items, which are required, the
+fallback list of System Settings pages, the state tracker and when to offer a restart, the Full Disk Access probe and the
+preview parser. `app/src/mac/perms.rs` is the one AppKit panel the saved app's helper (`ui.rs`) and Support Join
+(`join_ui.rs`, two required items only) both use.
+
+- **Pages.** Each Open Settings tries, in order, `x-apple.systempreferences:com.apple.preference.security?Privacy_<Pane>`
+  (the documented form, redirected by macOS 13 and later), then
+  `...com.apple.settings.PrivacySecurity.extension?Privacy_<Pane>` (the new Settings app's own id), then Privacy & Security
+  alone. `NSWorkspace openURL` returning false means try the next. `<Pane>` is `ScreenCapture`, `Accessibility` or `AllFiles`.
+- **Registering.** Before the page opens, the process that needs the permission asks, so it is already listed:
+  `CGRequestScreenCaptureAccess()`, and `AXIsProcessTrustedWithOptions` with the prompt option. They run in the helper (as
+  the person) or in Support Join, never in the root service. Full Disk Access cannot be registered: its row says to use + or
+  to drag Support in, and "Show in Finder" reveals `Support.app` for that.
+- **State.** The window reads about once a second: `CGPreflightScreenCaptureAccess`, `AXIsProcessTrusted`, and for Full Disk
+  Access the service's `full_disk` status field. The service answers by running `support fda-probe` in a fresh child, which
+  opens `/Library/Application Support/com.apple.TCC/TCC.db` (then the Time Machine preferences if that is missing) and never
+  reads it. EPERM or EACCES means not granted. A fresh child sees a new grant without restarting the service, and it is the
+  same binary the file helpers run, so the answer is what a file operation would meet.
+- **Restart.** Once Screen Recording's page was opened and the state is still "Not yet" 15 seconds later, **Restart Support**
+  appears. The helper runs `launchctl kickstart -k gui/<uid>/<helper label>` and the new helper opens the window again
+  (a marker file in the person's temporary folder). Support Join quits and a shell opens it again; it carries on from its join file.
+- **Opening.** The helper opens the window at start while a required permission is missing, and from the menu's
+  Permissions item at any time.
+- **Screenshots.** A build with the `preview-permissions` feature (never a release; `SUPPORT_CARGO_FEATURES=preview-permissions
+  mac-agent/packaging/build.sh`, or `cargo build --features preview-permissions`) reads `SUPPORT_PREVIEW_PERMISSIONS`, a
+  comma list of `screen=`, `accessibility=`, `full_disk=` (or `all=`) set to `granted`, `missing` or `unknown`, and the word
+  `restart`. It asks macOS for nothing, and its buttons open and restart nothing. Run the app's binary directly, for example
+  `SUPPORT_PREVIEW_PERMISSIONS=screen=granted,accessibility=missing,restart Support.app/Contents/MacOS/support helper`
+  (the window opens by itself when a required one is missing, or choose Permissions… from the menu bar item). For Support Join,
+  start `support-join` the same way and paste a link to reach the permission step.
+- **The preview is not the real app.** `build.sh` with `preview-permissions` in `SUPPORT_CARGO_FEATURES` writes the apps
+  with ids and names of their own: `io.github.sukardaddy.supportmcp.permissions-preview` and "Support Preview", and
+  `io.github.sukardaddy.supportmcp.join.permissions-preview` and "Support Join Preview" (the preview Join registers
+  `supportmcp-preview://`, not `supportmcp://`). The signing identifier matches, and the script and the CI step check the
+  ids. So macOS never sees the real app's id on a build with a different signature, and a prompt or a list entry cannot
+  land on the real app's privacy entry. The binary also reaches no privacy API: `helper::screen_access` and
+  `helper::accessibility` (the only readers) answer "not given" without asking macOS, the preview helper starts no service
+  link, no status polling and no request worker, the buttons do not call `CGRequestScreenCaptureAccess` or
+  `AXIsProcessTrustedWithOptions`, open Settings, restart or run `tccutil`, and every role but `helper` (so also `fda-probe`)
+  is refused. Use it only on a Mac you do not mind prompting, and never release it.
+- **Layout.** The line at the top of the window has room for four lines (`HEADLINE_LINES` in `permissions.rs`; the panel's
+  height and Support Join's window follow from it). A test holds every headline to `HEADLINE_LINES` x `HEADLINE_LINE_CHARS`,
+  so a longer text fails the test instead of being cut off on a Mac.
+
+### Mac updates
+
+A saved Mac updates itself ([How a Mac takes an update](relay-v1-spec.md#how-a-mac-takes-an-update)).
+`app/src/update.rs` holds the rules (the offer, `update.json`, the trial, the watcher, the
+switch and the rollback) and `core/src/download.rs` the download (the hosts, the redirects,
+the size cap, the size and SHA-256). Both are tested on Linux with `cargo test`, the switch
+and the rollback with real files and a fake for `pkgutil`, `codesign` and `launchctl`
+(`app/src/mac/update.rs`, which only type-checks there).
+
+The `mac-agent-macos` job then runs a real update on its macOS runner
+(`mac-agent/e2e/update-macos.mjs`). It makes a throwaway release key and a second
+throwaway signing identity, and builds four versions with the `test-release` feature:
+A (1.1.0) and B (1.1.1) signed by the job's identity, C (1.1.2) by the second one, and D
+(1.1.3), signed like A, whose service exits at start (`SUPPORT_TEST_BROKEN`). It installs
+A on the runner, and a stand-in relay on 127.0.0.1:8791 offers B, then C, then D, each
+with a note built by `src/release.js` and signed by the throwaway key, and serves the
+packages through a redirect. A must update to B and B must commit; B must refuse C for
+its signer and keep nothing of it; and D must be rolled back to B within the trial,
+recorded as failed and never downloaded again. The job also checks that the release
+build holds no test key (and does hold `release-key.pub`).
+
+The `test-release` feature, in `core/Cargo.toml` and `app/Cargo.toml`, is for this test
+only. It trusts the key in `SUPPORT_TEST_RELEASE_KEY` instead of `release-key.pub`,
+reports `SUPPORT_TEST_VERSION`, may download from loopback over http starting at
+`SUPPORT_TEST_DOWNLOAD_ORIGIN`, shortens the trial to 60 seconds, and honours
+`SUPPORT_TEST_BROKEN`. A build without the feature does not compile when any of those
+variables is set, so the app that ships never has them. `build.sh` takes
+`SUPPORT_CARGO_FEATURES`, `SUPPORT_CARGO_PROFILE` (`update-test` is the release profile
+without LTO, for speed) and `SUPPORT_SKIP_JOIN=1` for these builds.
+
+### Support Join (the one-off Mac app)
+
+`Support Join.app` is the app for a one-off support link. It is built from the same crate as
+`Support.app` but is a binary and a bundle of its own: `support-join` (`app/src/bin/support_join.rs`),
+bundle id `io.github.sukardaddy.supportmcp.join`. The saved app has no join role, so a link can
+never reach it, and only the join bundle registers the `supportmcp` link scheme. It runs as the
+person who opened it, with no root service and no administrator password.
+
+- **The relay it joins** is fixed at build time by the environment variable
+  `SUPPORT_JOIN_RELAY_ORIGIN` (`https://<host>`), which `build.sh` requires. The repository's
+  `wrangler.toml` route is a placeholder, so the production address comes from this variable
+  and from nowhere else. A link for another relay is refused before anything is sent to it.
+  A build without it joins nothing.
+- **The steps** are `app/src/join.rs` (link and code parsing, the origin check, `join.json`, the
+  step machine, the permission reset and the Trash offer), tested on Linux. `app/src/mac/join.rs`
+  and `join_ui.rs` do what each step asks and only type-check on Linux. The relay call is
+  `core/src/redeem.rs`.
+- **`~/Library/Application Support/SupportMCP/join.json`** (0600, in a 0700 folder) holds the
+  session id, its key, the relay, the end of the first-connect window and whether the person
+  pressed Allow. It lets the relaunch macOS forces after the Screen Recording switch carry on.
+  It is deleted when the session ends, and a file that is old, for another relay, readable by
+  others or not a regular file is removed and ignored.
+- **At the end** it runs `tccutil reset ScreenCapture` and `tccutil reset Accessibility` for its
+  own bundle id only, says what macOS allowed, and offers to move itself to the Trash. When macOS
+  translocated the app, the real path is the source of the nullfs mount it runs from.
 
 ### OAuth locally
 

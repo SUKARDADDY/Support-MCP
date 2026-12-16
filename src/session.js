@@ -67,7 +67,9 @@ import { assertPersonActive, assertSecondFactor } from './oauth.js';
 import { agentStoreFromEnv } from './agent-store.js';
 import { UNATTENDED_PERMISSION } from './permissions.js';
 import { compareVersions, validVersion } from './release.js';
-import { REFUSALS, decide, installArgsProblem, installerProblem, isAppProgramId, localAbsolutePath, powerDelay } from './rules.js';
+import {
+  REFUSALS, decide, installArgsProblem, installArgsProblemMac, installerProblem, installerProblemMac, isAppProgramId, isAppleProgramId, localAbsolutePath, powerDelay,
+} from './rules.js';
 import { OPERATOR_END_REASONS } from './device-sessions.js';
 import { VERSION_PATTERN } from './version.js';
 import {
@@ -323,6 +325,7 @@ export class Session {
     try {
       if (p === '/create') return await this.doCreate(request);
       if (p === '/consume') return await this.doConsume(request);
+      if (p === '/preview') return await this.doPreview();
       if (p === '/agent') return await this.doAgent(request);
       if (p === '/ws') return await this.doWs(request);
       if (p === '/status') return await this.doStatus(url);
@@ -415,11 +418,28 @@ export class Session {
     return Response.json({ ok: true, sid: b.sid, code_expires_at: codeExpiry });
   }
 
+  // What the Mac join app may show before it uses the code up: the session's label. Only a code that is still
+  // pending, made for the app, answers; nothing changes.
+  async doPreview() {
+    if (await this.get('device_id', null)) return Response.json({ ok: false, reason: 'not-pending' });
+    if (await this.expireIfDue()) return Response.json({ ok: false, reason: 'expired' });
+    if ((await this.get('state')) !== 'pending') return Response.json({ ok: false, reason: 'not-pending' });
+    if ((await this.get('windows_mode', 'powershell')) !== 'app') return Response.json({ ok: false, reason: 'wrong-client' });
+    const label = await this.get('label', null);
+    return Response.json({ ok: true, label: typeof label === 'string' ? truncate(label, 100) : null, code_expires_at: await this.get('code_expires_at', null) });
+  }
+
   async doConsume(request) {
     // A saved PC's session has no link to use up.
     if (await this.get('device_id', null)) return Response.json({ ok: false, reason: 'not-pending' });
     let windowsMode = 'powershell';
-    try { windowsMode = (await request.json()).windows_mode ?? 'powershell'; } catch (_) {}
+    let redeemed = false;
+    try {
+      const body = await request.json();
+      windowsMode = body.windows_mode ?? 'powershell';
+      // Set only by POST /j/<code>/redeem, the route of the Mac join app. The Windows button never sends it.
+      redeemed = body.redeemed === true;
+    } catch (_) {}
     // Hash first. Hashing yields to other requests, so doing it between the state
     // check and the write would let two concurrent consumes both see `pending`
     // and both mint a key. From the state read to the write there is only
@@ -441,6 +461,7 @@ export class Session {
       key_hash: keyHash,
       consumed_at: now,
       consumed_expires_at: deadline,
+      consumed_via: redeemed ? 'redeem' : null,
     });
     this.logRow('consumed');
     await this.ctx.storage.setAlarm(deadline);
@@ -736,14 +757,18 @@ export class Session {
   // { fields, ruleAction, program, path, log, summary, waitMs, hash }: ruleAction is the rule that governs it
   // (none for a list), program and path are what the rules' name and folder checks compare, summary is what an
   // approver reads, built here from the frame and never from text the caller supplies apart from the action's
-  // own arguments, and hash binds an approval to exactly this action on this PC.
+  // own arguments, and hash binds an approval to exactly this action on this PC. A Mac (the stored agent from its hello
+  // starts with macos-, which the hello made agree with its os) gets the Mac's install checks and program ids; every
+  // other client gets the Windows ones, as before. otherPrograms holds more names the protected-program check compares
+  // (a Mac app's bundle id beside its name).
   async prepareRuled(b) {
     const num = (v, def, lo, hi) => {
       const n = v === undefined || v === null ? NaN : Number(v);
       return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.floor(n))) : def;
     };
     const plain = (v, max) => truncate(String(v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim(), max);
-    const out = { fields: null, ruleAction: null, program: undefined, path: undefined, log: '', summary: '', waitMs: 60 * 1000 + RESULT_SLACK_MS };
+    const out = { fields: null, ruleAction: null, program: undefined, otherPrograms: [], path: undefined, log: '', summary: '', waitMs: 60 * 1000 + RESULT_SLACK_MS };
+    const mac = (b.action === 'install' || b.action === 'uninstall') && String((await this.get('agent', '')) ?? '').startsWith('macos-');
     if (b.op === 'power') {
       if (b.action !== 'restart' && b.action !== 'shutdown') return { error: 'action must be restart or shutdown' };
       const delay = powerDelay(b.delay_s);
@@ -757,11 +782,13 @@ export class Session {
     } else if (b.action === 'install') {
       // The same checks as the PC's, before a technician is asked: a path it would refuse, a file that is not an
       // installer, or arguments that restart or uninstall are refused here and spend no approval.
-      const path = localAbsolutePath(b.path) ?? '';
-      if (!path || path.length > 1000 || CONTROL_TEXT.test(path)) return { error: 'path is required: the absolute path of the installer on the PC, such as C:\\Temp\\setup.exe' };
+      const path = localAbsolutePath(b.path, mac ? 'mac' : 'windows') ?? '';
+      if (!path || path.length > 1000 || CONTROL_TEXT.test(path)) {
+        return { error: 'path is required: the absolute path of the installer on the PC, such as C:\\Temp\\setup.exe on Windows or /Users/Shared/Rectangle.dmg on a Mac' };
+      }
       if (b.args !== undefined && b.args !== null && (typeof b.args !== 'string' || b.args.length > 1000 || CONTROL_TEXT.test(b.args))) return { error: 'args must be text of at most 1000 characters, with no line breaks' };
       const args = typeof b.args === 'string' ? b.args.trim() : '';
-      const installer = installerProblem(path) ?? installArgsProblem(path, args);
+      const installer = mac ? installerProblemMac(path) ?? installArgsProblemMac(args) : installerProblem(path) ?? installArgsProblem(path, args);
       if (installer) return { error: installer };
       const timeout = num(b.timeout_s, 300, 10, 600);
       out.fields = { action: 'install', path, ...(args ? { args } : {}), timeout_s: timeout };
@@ -774,6 +801,13 @@ export class Session {
       const id = typeof b.program_id === 'string' ? b.program_id.trim() : '';
       if (!id || id.length > 200) return { error: 'program_id is required: an id from list_programs' };
       if (isAppProgramId(id)) return { refuse: 'protected_program', text: 'the Support app is never uninstalled through its own tools' };
+      if (mac) {
+        // A Mac names an app by its bundle id. Apple's own apps are part of macOS. A protected program matches the app's
+        // name (from the last list) or its bundle id, so the relay refuses it before a technician is asked.
+        if (!/^bundle:[^\s/]+$/.test(id)) return { error: 'program_id on a Mac is bundle:<bundle id> from list_programs, such as bundle:com.knollsoft.Rectangle' };
+        if (isAppleProgramId(id)) return { refuse: 'protected_program', text: 'Apple\'s own apps are part of macOS and are never uninstalled' };
+        out.otherPrograms = [id.slice('bundle:'.length)];
+      }
       const timeout = num(b.timeout_s, 300, 10, 600);
       const name = this.knownProgram('byId', id);
       out.fields = { action: 'uninstall', program_id: id, timeout_s: timeout };
@@ -821,12 +855,19 @@ export class Session {
     const base = { tag: read.tag, at };
     if (!decided) return base;
     const ruleAction = prepared ? prepared.ruleAction : b.op;
-    const verdict = decide(read.rules, ruleAction, {
-      nowMs: at, hours: read.hours, control: control === 'full' ? 'full' : 'limited', program: prepared?.program,
+    const judge = (program) => decide(read.rules, ruleAction, {
+      nowMs: at, hours: read.hours, control: control === 'full' ? 'full' : 'limited', program,
       path: prepared ? prepared.path : String(b.path ?? ''),
       // A restart or shutdown that waits is judged over the whole wait, not only at this moment.
       delay_s: b.op === 'power' ? prepared.fields.delay_s : undefined,
     });
+    // Each other name of the program (a Mac app's bundle id) is judged too. Only the protected-program check differs
+    // between them, so the first refusal stands.
+    let verdict = judge(prepared?.program);
+    for (const other of prepared?.otherPrograms ?? []) {
+      if (verdict.refuse) break;
+      verdict = judge(other);
+    }
     if (verdict.refuse) {
       this.logRow('rules', `refused ${prepared ? prepared.log : b.op}: ${verdict.refuse}`, who);
       return { response: codedRefusal(verdict.refuse, verdict.text ?? REFUSALS[verdict.refuse]) };
@@ -1538,8 +1579,20 @@ export class Session {
     // Remote Desktop users to choose from (busy), says so after the hello, so
     // those two reasons are taken while attached too. "declined" is not.
     if (b.type === 'decline') {
+      // A one-off link session of a Mac may say no as well: the code was used up through the join app's route, or the
+      // client already said macos- in its hello. Only "declined" makes sense there. A Windows link session cannot.
+      if (!deviceId) {
+        const macLink = (state === 'consumed' || state === 'attached')
+          && ((await this.get('consumed_via', null)) === 'redeem' || String(await this.get('agent', '') ?? '').startsWith('macos-'));
+        if (!macLink || b.reason !== 'declined') return Response.json({ error: 'invalid message' }, { status: 400 });
+        this.logRow('declined', b.reason);
+        this.failPending(() => true, 'session ended');
+        this.closeAll({ type: 'end', reason: b.reason }, b.reason);
+        await this.markEnded(b.reason);
+        return Response.json({ type: 'end' });
+      }
       const allowed = state === 'waiting' || (state === 'attached' && (b.reason === 'nobody' || b.reason === 'busy'));
-      if (!deviceId || !allowed || !DECLINE_REASONS.includes(b.reason)) return Response.json({ error: 'invalid message' }, { status: 400 });
+      if (!allowed || !DECLINE_REASONS.includes(b.reason)) return Response.json({ error: 'invalid message' }, { status: 400 });
       this.logRow('declined', b.reason);
       this.failPending(() => true, 'session ended');
       this.closeAll({ type: 'end', reason: b.reason }, b.reason);
@@ -1547,6 +1600,11 @@ export class Session {
       return Response.json({ type: 'end' });
     }
     if (b.type === 'hello') {
+      // The relay has two signals for what a client is: the agent string here and the os text a saved PC reports
+      // at check-in. They must agree, so a Windows client cannot pass for a Mac or the other way round.
+      const claimsMac = typeof b.agent === 'string' && b.agent.startsWith('macos-');
+      const reportsMac = typeof b.os === 'string' && /^macOS /.test(b.os);
+      if (claimsMac !== reportsMac) return Response.json({ error: 'agent and os disagree' }, { status: 400 });
       // A limited PC never runs a full-control session, whatever its hello says.
       if (deviceId && request.headers.get('X-Device-Control') === 'limited' && decodeControl(b.control) === 'full') {
         return Response.json({ error: 'this PC is limited; it cannot run a full-control session' }, { status: 403 });
@@ -1637,11 +1695,19 @@ export class Session {
       if (pending && pending.tag === `http${generation}` && command) {
         let result;
         try { result = decodeHttpResult(b, command.frame); }
-        catch (_) { return Response.json({ error: 'invalid result' }, { status: 400 }); }
+        catch (_) {
+          this.pending.delete(b.id);
+          this.clearCommand(b.id);
+          this.httpPoll?.busy.delete(command.frame.lane);
+          pending.resolve({
+            ok: false, code: 'bad_result',
+            error: 'bad_result: the PC answered but its reply could not be read. The action may or may not have happened. Check before retrying.',
+          });
+          return Response.json({ error: 'invalid result' }, { status: 400 });
+        }
         this.pending.delete(b.id);
-        this.httpCommands[command.frame.lane] = null;
-        // The lane is free now, so a parked poll that called it busy must not
-        // hold back the next command for it.
+        this.clearCommand(b.id);
+        // Only a result says the PC finished the lane. A relay timeout does not.
         this.httpPoll?.busy.delete(command.frame.lane);
         pending.resolve(result);
         if (result.desktop) await this.setMany({ desktop: result.desktop });

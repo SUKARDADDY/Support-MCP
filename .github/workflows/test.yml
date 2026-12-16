@@ -30,6 +30,309 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
 
+  # The Mac client's platform-neutral Rust core (mac-agent/, docs/development.md, "Mac agent core"). It runs on the
+  # same self-hosted Linux runner as the relay tests, under the same fork guard. The toolchain is pinned here and in
+  # mac-agent/rust-toolchain.toml: change both together. `cargo test --locked` runs the unit tests, the shared rules
+  # cases and the note vectors. The end-to-end script then pairs the core's client with the real relay under
+  # `wrangler dev` (local D1, DEV_SKIP_ACCESS=1 on loopback) and drives it over MCP.
+  mac-agent-core:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64, support-mcp]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # rustup comes first when the runner has none (a minimal install, no default toolchain), then the one pinned
+      # version with the minimal profile and clippy. Nothing is installed system-wide.
+      - name: Install the pinned Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install 1.99.1 --profile minimal --component clippy
+          # No `rustup default`: the runner's user may have its own, and mac-agent/rust-toolchain.toml picks 1.99.1.
+          (cd mac-agent && rustc --version && cargo --version)
+          cc --version | head -n 1
+      # The relay's one npm package, which `wrangler dev` bundles for the end-to-end run.
+      - run: npm ci --ignore-scripts
+      - name: Test the core
+        working-directory: mac-agent
+        run: cargo test --locked
+      - name: Lint the core
+        working-directory: mac-agent
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Run the end-to-end test against the real relay
+        run: node mac-agent/e2e/run.mjs
+
+  # The Mac app (mac-agent/app, docs/development.md, "Mac app"), on a GitHub-hosted macos-15 runner (Apple silicon),
+  # never on one of ours. Only pull requests from this repository and pushes to main. It runs the workspace's tests
+  # on macOS, lints for macOS, makes a throwaway self-signed code signing identity in a temporary keychain, builds and
+  # signs Support.app and Support-<version>.pkg with it, checks that the binary is arm64 only, that the signature is
+  # that certificate's (not ad hoc) and passes `codesign --verify --strict`, and that the package refuses Intel and
+  # macOS before 14. The package is uploaded as an artifact. Then the update test (docs/development.md, "Mac updates"):
+  # four `test-release` builds with a throwaway release key, A and B signed by the same identity, C by a second one and
+  # D broken; A is installed on the runner, updates to B, refuses C and rolls D back. The release build is checked to
+  # hold no test key. The identities' keys are deleted with the keychain.
+  mac-agent-macos:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The update test signs its notes with src/release.js.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # The same pinned toolchain as mac-agent/rust-toolchain.toml, with the Apple silicon target.
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy --target aarch64-apple-darwin
+          (cd mac-agent && rustc --version && cargo --version)
+      - name: Test the workspace on macOS
+        working-directory: mac-agent
+        run: cargo test --locked
+      - name: Lint for macOS
+        working-directory: mac-agent
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Make a throwaway code signing identity
+        id: identity
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signing"
+          mkdir -p "$work"
+          keychain="$work/support-ci.keychain-db"
+          pass="$(/usr/bin/openssl rand -hex 24)"
+          cat > "$work/cert.cnf" <<'CNF'
+          [req]
+          distinguished_name = dn
+          prompt = no
+          x509_extensions = ext
+          [dn]
+          CN = Support CI throwaway
+          [ext]
+          basicConstraints = critical, CA:false
+          keyUsage = critical, digitalSignature
+          extendedKeyUsage = critical, codeSigning
+          subjectKeyIdentifier = hash
+          CNF
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$work/cert.cnf" -keyout "$work/key.pem" -out "$work/cert.pem"
+          /usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -name "Support CI throwaway" -out "$work/identity.p12" -passout "pass:$pass"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$work/identity.p12" -k "$keychain" -P "$pass" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm -f "$work/key.pem" "$work/identity.p12"
+          sha1="$(/usr/bin/openssl x509 -in "$work/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+          security find-identity -p codesigning "$keychain"
+          echo "keychain=$keychain" >> "$GITHUB_OUTPUT"
+          echo "sha1=$sha1" >> "$GITHUB_OUTPUT"
+      - name: Build and sign Support.app, the package and Support Join.app
+        env:
+          SUPPORT_SIGN_IDENTITY: ${{ steps.identity.outputs.sha1 }}
+          SUPPORT_SIGN_KEYCHAIN: ${{ steps.identity.outputs.keychain }}
+          # The one relay Support Join may join. A release passes the production address; CI uses a stand-in.
+          SUPPORT_JOIN_RELAY_ORIGIN: https://support.example.com
+        run: mac-agent/packaging/build.sh "$RUNNER_TEMP/support-package"
+      # The same apps with the preview-permissions feature, which shows each state of the permission window
+      # from SUPPORT_PREVIEW_PERMISSIONS and asks macOS for nothing. Only for screenshots; never released.
+      - name: Build the permission-window preview apps
+        env:
+          SUPPORT_SIGN_IDENTITY: ${{ steps.identity.outputs.sha1 }}
+          SUPPORT_SIGN_KEYCHAIN: ${{ steps.identity.outputs.keychain }}
+          SUPPORT_JOIN_RELAY_ORIGIN: https://support.example.com
+          SUPPORT_CARGO_FEATURES: preview-permissions
+        run: |
+          out="$RUNNER_TEMP/support-preview"
+          mac-agent/packaging/build.sh "$out"
+          # The preview apps must not look like the real ones to macOS: their own ids and names, in the plist and the signature.
+          for pair in "Support.app:io.github.sukardaddy.supportmcp.permissions-preview:Support Preview" \
+                      "Support Join.app:io.github.sukardaddy.supportmcp.join.permissions-preview:Support Join Preview"; do
+            app="$out/${pair%%:*}"; rest="${pair#*:}"; id="${rest%%:*}"; name="${rest#*:}"
+            test "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = "$id"
+            test "$(plutil -extract CFBundleDisplayName raw -o - "$app/Contents/Info.plist")" = "$name"
+            codesign -dv "$app" 2>&1 | grep -Fx "Identifier=$id"
+          done
+          cd "$out"
+          ditto -c -k --keepParent Support.app support-preview.zip
+      - name: Check the architecture, the signature and the package
+        env:
+          SHA1: ${{ steps.identity.outputs.sha1 }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/support-package"
+          app="$out/Support.app"
+          archs="$(lipo -archs "$app/Contents/MacOS/support")"
+          echo "lipo -archs: $archs"
+          test "$archs" = "arm64"
+          codesign --verify --strict --verbose=2 "$app"
+          requirement="$(codesign -d -r- "$app" 2>&1)"
+          echo "$requirement"
+          echo "$requirement" | grep -F "identifier \"io.github.sukardaddy.supportmcp\""
+          # A self-signed certificate is its own root, so the requirement may name it as the leaf or the root.
+          echo "$requirement" | grep -Ei "certificate (leaf|root) = H\"$SHA1\""
+          if echo "$requirement" | grep -q "cdhash"; then echo "ad-hoc designated requirement" >&2; exit 1; fi
+          details="$(codesign -d --verbose=4 "$app" 2>&1)"
+          echo "$details" | grep -F "Authority=Support CI throwaway"
+          echo "$details" | grep -F "flags=0x10000(runtime)"
+          if echo "$details" | grep -q "Signature=adhoc"; then echo "ad-hoc signature" >&2; exit 1; fi
+          # No entitlement at all.
+          entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
+          if echo "$entitlements" | grep -q "<key>"; then echo "unexpected entitlements: $entitlements" >&2; exit 1; fi
+          pkg="$(ls "$out"/Support-*.pkg)"
+          rm -rf "$out/expanded"
+          pkgutil --expand-full "$pkg" "$out/expanded"
+          grep -F 'hostArchitectures="arm64"' "$out/expanded/Distribution"
+          grep -F '<os-version min="14.0"/>' "$out/expanded/Distribution"
+          test "$(plutil -extract 0.BundleIsRelocatable raw "$out/components.plist")" = "false"
+          packaged="$out/expanded/Support-component.pkg/Payload/Applications/Support.app"
+          test "$(lipo -archs "$packaged/Contents/MacOS/support")" = "arm64"
+          codesign --verify --strict "$packaged"
+          codesign -d -r- "$packaged" 2>&1 | grep -Ei "certificate (leaf|root) = H\"$SHA1\""
+          test -f "$out/expanded/Support-component.pkg/Payload/Library/LaunchDaemons/io.github.sukardaddy.supportmcp.device.plist"
+          test -f "$out/expanded/Support-component.pkg/Payload/Library/LaunchAgents/io.github.sukardaddy.supportmcp.helper.plist"
+          test -x "$out/expanded/Support-component.pkg/Scripts/postinstall"
+          # Support Join.app, the one-off app: the same checks, with its own bundle id and executable.
+          join="$out/Support Join.app"
+          test "$(lipo -archs "$join/Contents/MacOS/support-join")" = "arm64"
+          codesign --verify --strict --verbose=2 "$join"
+          jreq="$(codesign -d -r- "$join" 2>&1)"
+          echo "$jreq"
+          echo "$jreq" | grep -F "identifier \"io.github.sukardaddy.supportmcp.join\""
+          echo "$jreq" | grep -Ei "certificate (leaf|root) = H\"$SHA1\""
+          if echo "$jreq" | grep -q "cdhash"; then echo "ad-hoc designated requirement" >&2; exit 1; fi
+          jdetails="$(codesign -d --verbose=4 "$join" 2>&1)"
+          echo "$jdetails" | grep -F "Authority=Support CI throwaway"
+          echo "$jdetails" | grep -F "flags=0x10000(runtime)"
+          if echo "$jdetails" | grep -q "Signature=adhoc"; then echo "ad-hoc signature" >&2; exit 1; fi
+          jent="$(codesign -d --entitlements - --xml "$join" 2>/dev/null || true)"
+          if echo "$jent" | grep -q "<key>"; then echo "unexpected entitlements: $jent" >&2; exit 1; fi
+          # Only the join app registers the supportmcp link scheme, and each bundle has its own id.
+          test "$(plutil -extract CFBundleIdentifier raw "$join/Contents/Info.plist")" = "io.github.sukardaddy.supportmcp.join"
+          test "$(plutil -extract CFBundleExecutable raw "$join/Contents/Info.plist")" = "support-join"
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$join/Contents/Info.plist")" = "supportmcp"
+          if plutil -extract CFBundleURLTypes raw "$app/Contents/Info.plist" > /dev/null 2>&1; then echo "the saved app registers a URL scheme" >&2; exit 1; fi
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = "io.github.sukardaddy.supportmcp"
+          test ! -e "$out/expanded/Support-component.pkg/Payload/Applications/Support Join.app"
+          # The zip is what the support page offers: it unpacks to one signed app that still verifies.
+          zipfile="$(ls "$out"/Support-*.zip)"
+          rm -rf "$out/unzipped"
+          ditto -x -k "$zipfile" "$out/unzipped"
+          test -d "$out/unzipped/Support Join.app"
+          test "$(ls "$out/unzipped" | wc -l | tr -d ' ')" = "1"
+          codesign --verify --strict --verbose=2 "$out/unzipped/Support Join.app"
+          codesign -d -r- "$out/unzipped/Support Join.app" 2>&1 | grep -Ei "certificate (leaf|root) = H\"$SHA1\""
+      # A second identity, for the update test's C: a valid signature by someone else.
+      - name: Make a second throwaway code signing identity
+        id: other
+        env:
+          KEYCHAIN: ${{ steps.identity.outputs.keychain }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signing-other"
+          mkdir -p "$work"
+          pass="$(/usr/bin/openssl rand -hex 24)"
+          cat > "$work/cert.cnf" <<'CNF'
+          [req]
+          distinguished_name = dn
+          prompt = no
+          x509_extensions = ext
+          [dn]
+          CN = Support CI other signer
+          [ext]
+          basicConstraints = critical, CA:false
+          keyUsage = critical, digitalSignature
+          extendedKeyUsage = critical, codeSigning
+          subjectKeyIdentifier = hash
+          CNF
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$work/cert.cnf" -keyout "$work/key.pem" -out "$work/cert.pem"
+          /usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -name "Support CI other signer" -out "$work/identity.p12" -passout "pass:$pass"
+          security import "$work/identity.p12" -k "$KEYCHAIN" -P "$pass" -T /usr/bin/codesign
+          rm -f "$work/key.pem" "$work/identity.p12"
+          sha1="$(/usr/bin/openssl x509 -in "$work/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+          echo "sha1=$sha1" >> "$GITHUB_OUTPUT"
+      - name: Make the update test's throwaway release key
+        id: testkey
+        run: |
+          set -euo pipefail
+          pub="$(node mac-agent/e2e/update-macos.mjs keygen "$RUNNER_TEMP/update-key")"
+          echo "pub=$pub" >> "$GITHUB_OUTPUT"
+      # A and B signed by the first identity, C by the second, D by the first but broken. Each is a `test-release` build
+      # (the test key, its own version, downloads from the stand-in relay on loopback, a 60 s trial) without LTO.
+      - name: Build the update test's four versions
+        env:
+          SIGN_A: ${{ steps.identity.outputs.sha1 }}
+          SIGN_C: ${{ steps.other.outputs.sha1 }}
+          SUPPORT_SIGN_KEYCHAIN: ${{ steps.identity.outputs.keychain }}
+          SUPPORT_CARGO_FEATURES: test-release
+          SUPPORT_CARGO_PROFILE: update-test
+          SUPPORT_SKIP_JOIN: '1'
+          SUPPORT_TEST_RELEASE_KEY: ${{ steps.testkey.outputs.pub }}
+          SUPPORT_TEST_DOWNLOAD_ORIGIN: http://127.0.0.1:8791
+        run: |
+          set -euo pipefail
+          pkgs="$RUNNER_TEMP/update-packages"
+          mkdir -p "$pkgs"
+          build() { # name version identity broken
+            if [ "$4" = 1 ]; then export SUPPORT_TEST_BROKEN=1; else unset SUPPORT_TEST_BROKEN; fi
+            SUPPORT_TEST_VERSION="$2" SUPPORT_SIGN_IDENTITY="$3" mac-agent/packaging/build.sh "$RUNNER_TEMP/update-$1"
+            cp "$RUNNER_TEMP/update-$1/Support-$2.pkg" "$pkgs/"
+          }
+          build A 1.1.0 "$SIGN_A" 0
+          build B 1.1.1 "$SIGN_A" 0
+          build C 1.1.2 "$SIGN_C" 0
+          build D 1.1.3 "$SIGN_A" 1
+          ls -l "$pkgs"
+          codesign -d -r- "$RUNNER_TEMP/update-C/Support.app" 2>&1 | grep -Ei "certificate (leaf|root) = H\"$SIGN_C\""
+      # The test key is in the test builds and nowhere in the release build, which carries the project's key instead.
+      - name: Check that the release build holds no test key
+        env:
+          TEST_KEY: ${{ steps.testkey.outputs.pub }}
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/support-package/Support.app/Contents/MacOS/support"
+          test_build="$RUNNER_TEMP/update-A/Support.app/Contents/MacOS/support"
+          grep -qF "$TEST_KEY" "$test_build" || { echo "the check cannot see the key: it is not even in the test build" >&2; exit 1; }
+          if grep -qF "$TEST_KEY" "$release"; then echo "the release build holds the test key" >&2; exit 1; fi
+          if grep -qF "127.0.0.1:8791" "$release"; then echo "the release build holds the test download origin" >&2; exit 1; fi
+          grep -qF "$(tr -d '\n' < release-key.pub)" "$release" || { echo "the release build does not hold release-key.pub" >&2; exit 1; }
+          if grep -qF "$TEST_KEY" "$RUNNER_TEMP/support-package/Support Join.app/Contents/MacOS/support-join"; then echo "the join app holds the test key" >&2; exit 1; fi
+      # Installs Support on this runner (as root, with the runner's password-less sudo) and drives a real update, a
+      # refusal and a rollback against a stand-in relay on loopback. Last, since it changes the machine.
+      - name: Run the update test
+        run: node mac-agent/e2e/update-macos.mjs run --key "$RUNNER_TEMP/update-key/test-key.pem" --packages "$RUNNER_TEMP/update-packages"
+      - name: Delete the throwaway keychain
+        if: always()
+        run: |
+          if [ -n "${{ steps.identity.outputs.keychain }}" ]; then security delete-keychain "${{ steps.identity.outputs.keychain }}" || true; fi
+      - name: Upload the package and the join app
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: support-mac-pkg
+          path: |
+            ${{ runner.temp }}/support-package/Support-*.pkg
+            ${{ runner.temp }}/support-package/Support-*.zip
+          if-no-files-found: error
+      - name: Upload the permission-window preview app
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: support-permissions-preview
+          path: ${{ runner.temp }}/support-preview/support-preview.zip
+          if-no-files-found: error
+
   # Runs on our self-hosted Windows VM runner with the .NET Framework v4 compiler.
   # It builds the app from source against the pinned .NET Framework 4.5.2 reference
   # assemblies, runs the native tests, and checks that the exe committed in
@@ -214,20 +517,16 @@ jobs:
           "installed $($exe.FullName)"
           "exe=$($exe.FullName)" >> $env:GITHUB_OUTPUT
           "name=$($exe.Name)" >> $env:GITHUB_OUTPUT
-      # The runner is elevated, so WebView2 ignores its debug-port environment variable. A machine
-      # policy opens the port for this app's exe instead.
-      - name: Open WebView2's debug port for the app
-        shell: pwsh
-        run: |
-          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-          New-Item -Path $key -Force | Out-Null
-          New-ItemProperty -Path $key -Name '${{ steps.install.outputs.name }}' -Value '--remote-debugging-port=9222' -PropertyType String -Force | Out-Null
-          Get-ItemProperty -Path $key
       - name: Run the end-to-end test
         working-directory: technician-app
+        # The runner is a standard user, so WebView2 reads its environment variable, and the app the
+        # run starts inherits it: the web view opens its debug port with no machine policy and no
+        # administrator rights. WebView2 appends the variable to the arguments Tauri (wry) passes, so
+        # the app keeps the shipping build's flags, as it did under the old policy key.
         env:
           APP_EXE: ${{ steps.install.outputs.exe }}
           E2E_OUT: ${{ github.workspace }}/e2e-out
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
         run: npm run e2e
       - name: Upload what the end-to-end run saw
         if: failure()
