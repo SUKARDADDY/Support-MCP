@@ -19,6 +19,7 @@ import { deviceHooks, newCode } from './device-sessions.js';
 import { agentService } from './agent.js';
 import { agentStoreFromEnv } from './agent-store.js';
 import { RING_ROUTE_IDLE_MS, RING_ROUTE_SUBREQUESTS, ringUpdates, sweep } from './sweep.js';
+import { PURGE_CRON, purge } from './purge.js';
 import { sessionPeople } from './session-people.js';
 import { escalationService } from './escalations.js';
 import { WAIT_MAX_S, notifyStore, waitForFeed } from './notify.js';
@@ -985,9 +986,11 @@ async function oauthRoute(serve) {
 export function createHandler(agentText, appBundle = null, options = {}) {
   const oauth = options.oauth ? createOAuth(options.oauth, options.oauthTuning) : null;
   return {
-    // The hourly Cron Trigger (wrangler.toml): PCs missing for 7 days, and old notifications.
+    // The Cron Triggers (wrangler.toml). PURGE_CRON runs the cleanup of old records (src/purge.js). Any other
+    // trigger, or a call that names none, runs the hourly job: PCs missing for 7 days, update rings, and old
+    // notifications (src/sweep.js).
     async scheduled(event, env, ctx) {
-      const run = sweep(env, Date.now(), appBundle).catch(() => {});
+      const run = (event?.cron === PURGE_CRON ? purge(env, Date.now()) : sweep(env, Date.now(), appBundle)).catch(() => {});
       if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(run);
       await run;
     },

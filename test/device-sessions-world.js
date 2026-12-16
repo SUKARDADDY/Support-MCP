@@ -39,13 +39,17 @@ export async function accessToken(who) {
   return `${input}.${b64url(sig)}`;
 }
 
-// A stand-in for a Durable Object's context. Sockets are plain objects.
+// A stand-in for a Durable Object's context. Sockets are plain objects. deleteAll() empties the stored
+// values, the alarm and the log, and drops the log table as SQLite storage does: until CREATE TABLE runs
+// again, any other use of the table throws, as the real one would.
 function context({ sql } = {}) {
   const values = new Map();
   const logs = [];
   const sockets = [];
   const waited = []; // promises handed to waitUntil
   let alarm = null;
+  let rowid = 0; // the log's last row number, as SQLite counts it
+  let dropped = false;
   const ctx = {
     values, logs, sockets, waited,
     waitUntil: (promise) => { waited.push(promise); },
@@ -53,14 +57,28 @@ function context({ sql } = {}) {
     storage: {
       get: async (key) => (Array.isArray(key) ? new Map(key.map((k) => [k, values.get(k)])) : values.get(key)),
       put: async (data) => { for (const [k, v] of Object.entries(data)) values.set(k, v); },
+      delete: async (key) => (Array.isArray(key) ? key.filter((k) => values.delete(k)).length : values.delete(key)),
+      deleteAll: async () => {
+        values.clear();
+        logs.length = 0;
+        alarm = null;
+        if (!sql) dropped = true;
+      },
       setAlarm: async (deadline) => { alarm = deadline; },
       deleteAlarm: async () => { alarm = null; },
       sql: sql ?? {
         exec(query, ...args) {
-          if (query.startsWith('INSERT INTO log')) logs.push({ ts: args[0], kind: args[1], detail: args[2] });
-          else if (query.startsWith('SELECT ts,kind,detail')) return { toArray: () => logs.slice(-args[0]).reverse() };
-          else if (query.startsWith('UPDATE log SET')) Object.assign(logs.at(-1), { ts: args[0], detail: args[1] });
-          else if (!query.startsWith('CREATE TABLE')) throw new Error(`Unexpected SQL: ${query}`);
+          if (query.startsWith('CREATE TABLE')) {
+            dropped = false;
+            return { toArray: () => [] };
+          }
+          if (dropped) throw new Error('no such table: log: SQLITE_ERROR');
+          if (query.startsWith('INSERT INTO log')) logs.push({ rowid: ++rowid, ts: args[0], kind: args[1], detail: args[2] });
+          else if (query.startsWith('SELECT ts,kind,detail')) return { toArray: () => logs.slice(-args[0]).reverse().map(({ rowid: _, ...r }) => r) };
+          else if (query.startsWith('SELECT rowid AS id, ts, kind, detail FROM log WHERE rowid > ?')) {
+            return { toArray: () => logs.filter((r) => r.rowid > args[0]).slice(0, args[1]).map(({ rowid: id, ...r }) => ({ id, ...r })) };
+          } else if (query.startsWith('UPDATE log SET')) Object.assign(logs.at(-1), { ts: args[0], detail: args[1] });
+          else throw new Error(`Unexpected SQL: ${query}`);
           return { toArray: () => [] };
         },
       },

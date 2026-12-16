@@ -31,6 +31,9 @@ function doContext() {
     storage: {
       get: async (key) => (Array.isArray(key) ? new Map(key.map((k) => [k, values.has(k) ? structuredClone(values.get(k)) : undefined])) : values.has(key) ? structuredClone(values.get(key)) : undefined),
       put: async (data) => { for (const [k, v] of Object.entries(data)) values.set(k, structuredClone(v)); },
+      delete: async (key) => (Array.isArray(key) ? key.filter((k) => values.delete(k)).length : values.delete(key)),
+      // Every key and the alarm, as on SQLite storage with this project's compatibility date.
+      deleteAll: async () => { values.clear(); alarm = null; },
       setAlarm: async (at) => { alarm = at; },
       deleteAlarm: async () => { alarm = null; },
     },
