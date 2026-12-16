@@ -1560,6 +1560,68 @@ public static class AppTests {
         Assert(FocusReturn.Target((IntPtr)7, corner, ours, here) == IntPtr.Zero, "Not to a window that is gone or on another desktop");
         Console.WriteLine("PASS keep connected returns the focus to the remembered window and nowhere else");
     }
+    // Hidden programs (Hiding): the black-out area from a window list the test makes, the paint on a capture, and the
+    // hide list a frame carries. No desktop needed. names stands in for the processes: pid 1 is KeePass, 3 has exited,
+    // 4 cannot be read, and every other pid is a program nobody hides.
+    static void HidingMathTests() {
+        int m = Hiding.Margin;
+        Func<int, string> names = delegate(int pid) { return pid == 1 ? "keepass" : pid == 3 ? "" : pid == 4 ? null : "explorer"; };
+        string[] keys = new string[] { "keepass" };
+        Func<int, int, int, int, bool, int[], HideWindow> win = delegate(int x, int y, int w, int h, bool solid, int[] pids) {
+            var hw = new HideWindow { Rect = new System.Drawing.Rectangle(x, y, w, h), Solid = solid }; hw.Pids.AddRange(pids); return hw;
+        };
+        Func<HideWindow[], System.Drawing.Region> area = delegate(HideWindow[] top) { return Hiding.Area(new List<HideWindow>(top), keys, names); };
+        Func<System.Drawing.Region, int, int, bool> black = delegate(System.Drawing.Region r, int x, int y) { return r.IsVisible(new System.Drawing.Point(x, y)); };
+        int[] keepass = new int[] { 1 }, other = new int[] { 5 };
+
+        var a = area(new HideWindow[] { win(100, 100, 200, 100, true, keepass) });
+        Assert(black(a, 150, 150) && black(a, 100, 100) && black(a, 299, 199) && !black(a, 99, 150) && !black(a, 300, 150) && !black(a, 150, 200), "a hidden window alone is black exactly over its rectangle");
+        a = area(new HideWindow[] { win(50, 50, 400, 300, true, other), win(100, 100, 200, 100, true, keepass) });
+        Assert(!black(a, 150, 150) && !black(a, 100, 100) && !black(a, 299, 199), "a solid window wider than the margin on every side covers it whole");
+        a = area(new HideWindow[] { win(100, 100, 200, 100, true, other), win(100, 100, 200, 100, true, keepass) });
+        Assert(black(a, 100 + m - 1, 150) && !black(a, 100 + m, 150) && black(a, 150, 100 + 100 - m) && !black(a, 150, 100 + 100 - m - 1), "a cover of the same size leaves a strip of the margin black at every edge");
+        a = area(new HideWindow[] { win(0, 0, 200 + m, 400, true, other), win(100, 100, 200, 100, true, keepass) });
+        Assert(!black(a, 150, 150) && black(a, 200, 150) && black(a, 250, 150), "partly covered: only the part no solid window covers is black");
+        a = area(new HideWindow[] { win(0, 0, 1000, 1000, false, other), win(100, 100, 200, 100, true, keepass) });
+        Assert(black(a, 150, 150), "a layered or transparent window above covers nothing");
+        a = area(new HideWindow[] { win(100, 100, 200, 100, true, keepass), win(0, 0, 1000, 1000, true, other) });
+        Assert(black(a, 150, 150) && !black(a, 50, 50), "a window below covers nothing");
+        a = area(new HideWindow[] { win(-500, -300, 400, 200, true, keepass), win(-2000, -2000, 10, 10, true, keepass) });
+        Assert(black(a, -300, -200) && black(a, -500, -300) && !black(a, -50, -200) && !black(a, -501, -200) && black(a, -1995, -1995), "negative and off-screen coordinates are kept as they are");
+        a = area(new HideWindow[] { win(10, 10, 50, 50, true, new int[] { 5, 1 }), win(200, 10, 50, 50, true, new int[] { 4 }), win(400, 10, 50, 50, true, new int[] { 3 }), win(600, 10, 0, 50, true, keepass) });
+        Assert(black(a, 30, 30), "a window is hidden when the process of a child window is (a Store app in its host)");
+        Assert(black(a, 220, 30), "a process whose name cannot be read counts as hidden");
+        Assert(!black(a, 420, 30), "a process that has exited does not");
+        Assert(!black(a, 600, 30), "an empty window adds nothing");
+        Assert(!black(Hiding.Area(new List<HideWindow>(new HideWindow[] { win(0, 0, 100, 100, true, keepass) }), new string[0], names), 50, 50), "an empty list hides nothing");
+        // Two lists (before and after the capture) are both blacked out, here on a capture of a display left of and above the primary one.
+        var region = new System.Drawing.Rectangle(-600, -400, 400, 300);
+        using (var bmp = new System.Drawing.Bitmap(region.Width, region.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+        using (var before = area(new HideWindow[] { win(-500, -300, 400, 200, true, keepass) }))
+        using (var after = area(new HideWindow[] { win(-590, -390, 20, 20, true, keepass) })) {
+            using (var g = System.Drawing.Graphics.FromImage(bmp)) g.Clear(System.Drawing.Color.White);
+            before.Union(after);
+            Hiding.Blackout(bmp, before, region);
+            Func<int, int, bool> dark = delegate(int x, int y) { var c = bmp.GetPixel(x, y); return c.R == 0 && c.G == 0 && c.B == 0; };
+            Func<int, int, bool> white = delegate(int x, int y) { var c = bmp.GetPixel(x, y); return c.R == 255 && c.G == 255 && c.B == 255; };
+            Assert(dark(300, 200) && dark(100, 100) && dark(399, 299) && white(99, 99) && white(50, 50), "the area lands on the capture at its own pixels, the display's negative corner taken off");
+            Assert(dark(15, 15) && white(35, 35), "the window listed after the capture is black too");
+        }
+        // The hide list: program keys, each once, put in a copy of the frame by the PC and read back by the helper.
+        var doc = Rules.Defaults(); doc.Hidden = new List<string>(new string[] { "KeePass.exe", " keepass ", "Notepad.EXE. " });
+        var keysOf = Hiding.Keys(doc);
+        Assert(keysOf.Count == 2 && keysOf[0] == "keepass" && keysOf[1] == "notepad", "the hide list as program keys, each once: " + String.Join(",", keysOf.ToArray()));
+        var frame = Wire.Map("type", "screen", "action", Wire.Map("name", "screenshot"), "hide", new System.Collections.ArrayList(new object[] { "nothing" }));
+        var sent = Hiding.WithHide(frame, doc);
+        var parsed = Wire.Json().Deserialize<Dictionary<string, object>>(Wire.Json().Serialize(sent));
+        string[] got = Hiding.FromFrame(parsed);
+        Assert(got.Length == 2 && got[0] == "keepass" && got[1] == "notepad" && ((System.Collections.ArrayList)frame["hide"]).Count == 1, "the PC's own list replaces any the relay sent, in a copy");
+        got = Hiding.FromFrame(Wire.Map("hide", new System.Collections.ArrayList(new object[] { "Bank.exe", 5, null, "  ", "BANK" })));
+        Assert(got.Length == 1 && got[0] == "bank", "the helper keeps the text entries as keys");
+        Assert(Hiding.FromFrame(Wire.Map("hide", "KeePass")).Length == 0 && Hiding.FromFrame(Wire.Map()).Length == 0, "no list hides nothing more");
+        Assert(Hiding.WithHide(frame, Rules.Defaults())["hide"] is List<string> && ((List<string>)Hiding.WithHide(frame, Rules.Defaults())["hide"]).Count == 0, "rules with no hide list send an empty one");
+        Console.WriteLine("PASS hidden programs: the black-out area under solid, layered and lower windows, the margin, child processes, unreadable and exited processes, negative coordinates, both lists painted, and the frame's hide list");
+    }
     static void ScreenPureTests(string dir) {
         FocusReturnTests();
         int w, h;
@@ -1721,7 +1783,7 @@ public static class AppTests {
         try {
             withoutScreen.Agent.ScreenAllowed = false; withoutScreen.Lifetime = 300000; withoutScreen.Start();
             var caps = (System.Collections.ArrayList)withoutScreen.Hello["caps"];
-            Assert(caps.Count == 1 && caps.Contains("lanes") && !caps.Contains("screen"), "Hello without screen consent reports only lanes");
+            Assert(caps.Count == 2 && caps.Contains("lanes") && caps.Contains("redact") && !caps.Contains("screen"), "Hello without screen consent reports only lanes, and that it hides programs");
             var shot = withoutScreen.Call(Act("screenshot")); Assert(!Wire.Flag(shot, "ok") && Wire.Text(shot, "error").Contains("not approved"), "A screen frame is refused without consent: " + Wire.Text(shot, "error"));
             var run = withoutScreen.Call(Run("[Console]::Write('cmd')", 20)); Assert(Wire.Flag(run, "ok") && Decode(run, "stdout_b64") == "cmd", "Commands still run");
             // No Screen means no global input hooks and no F24 probe on the customer's PC.
@@ -2314,7 +2376,7 @@ public static class AppTests {
         using (var relay = new FakeRelay()) {
             relay.Lifetime = 300000; relay.Start();
             var caps = (System.Collections.ArrayList)relay.Hello["caps"];
-            Assert(Wire.Text(relay.Hello, "agent") == "windows-app-2" && Wire.Text(relay.Hello, "version") == Wire.Version && Wire.Text(relay.Hello, "control") == "normal" && caps.Contains("screen") && caps.Contains("uia") && caps.Contains("lanes"), "Hello must announce screen control and lanes");
+            Assert(Wire.Text(relay.Hello, "agent") == "windows-app-2" && Wire.Text(relay.Hello, "version") == Wire.Version && Wire.Text(relay.Hello, "control") == "normal" && caps.Contains("screen") && caps.Contains("uia") && caps.Contains("lanes") && caps.Contains("redact"), "Hello must announce screen control, lanes, and that it hides programs (redact)");
             Assert(relay.WaitBusy(delegate(string[] b) { return b.Length == 0; }, 5000), "An idle client polls with no busy lane");
             for (int i = 0; i < 100 && relay.LastPoll == null; i++) Thread.Sleep(50);
             Assert(relay.LastPoll != null && relay.LastPoll.ContainsKey("busy") && Wire.Text(relay.LastPoll, "desktop") != "" && relay.LastPoll.ContainsKey("paused_until") && relay.LastPoll["paused_until"] == null, "A poll reports the desktop and no pause");
@@ -2392,6 +2454,75 @@ public static class AppTests {
         Console.WriteLine("PASS request_full_control: the full cap, a declined request, the silent handover, the cooldown after any decline");
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
+    // Hidden programs on a real desktop. A window of another program (hide-peer.exe, a copy of this exe) is red in a
+    // screenshot while nothing is hidden and black once its program is, a solid window in front of it stays visible, and a
+    // click on it, keys typed to it and a ui_tree of it are refused. Without a desktop it prints SKIP and never its PASS
+    // line, and scripts/test-app-native.ps1 -RequireDesktop fails on that, so a skip cannot pass for the real check.
+    static void HideLiveTests(string dir) {
+        Screen.Dpi();
+        if (Screen.Desktop() != "default" || Screen.Monitors().Count == 0) { Console.WriteLine("SKIP hidden programs live: no reachable desktop"); return; }
+        var display = Screen.Monitors()[0]; int mw, mh; ScreenMath.Fit(display.Width, display.Height, out mw, out mh);
+        string copy = Path.Combine(dir, "hide-peer.exe"); File.Copy(System.Reflection.Assembly.GetExecutingAssembly().Location, copy, true);
+        var info = new ProcessStartInfo(copy, "--hide-peer " + (display.X + 200) + " " + (display.Y + 150) + " " + Process.GetCurrentProcess().Id) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+        var lines = new List<string>(); Process peer = Process.Start(info);
+        peer.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) lock (lines) lines.Add(e.Data); };
+        peer.BeginOutputReadLine();
+        string[] saved = Screen.Hide;
+        try {
+            var end = DateTime.UtcNow.AddSeconds(15); bool ready = false;
+            while (!ready && DateTime.UtcNow < end) { lock (lines) ready = lines.Contains("ready"); Thread.Sleep(25); }
+            Assert(ready, "Test setup: the hidden program's window opened");
+            peer.Refresh(); IntPtr peerWindow = peer.MainWindowHandle;
+            Assert(peerWindow != IntPtr.Zero, "Test setup: the hidden program's window has a handle");
+            Dictionary<string, object> plain = null, hidden = null, covered = null, tree = null, typed = null, click = null, clickRight = null;
+            Win.Rc rc = new Win.Rc(); bool front = false; string failure = null;
+            var t = new Thread(delegate() {
+                try {
+                    Screen.Dpi();
+                    Action pump = delegate { for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); } };
+                    using (var screen = new Screen()) {
+                        screen.Start(); var stop = new ManualResetEvent(false);
+                        Win.GetWindowRect(peerWindow, out rc);
+                        int ix = ScreenMath.ToImage((rc.L + rc.R) / 2 - display.X, mw, display.Width), iy = ScreenMath.ToImage((rc.T + rc.B) / 2 - display.Y, mh, display.Height);
+                        Screen.Hide = new string[0];
+                        plain = screen.Run(Act("screenshot"), stop);
+                        Screen.Hide = new string[] { "hide-peer" };
+                        hidden = screen.Run(Act("screenshot"), stop);
+                        Win.SetForegroundWindow(peerWindow); pump();
+                        front = Win.GetForegroundWindow() == peerWindow;
+                        tree = screen.Run(Act("ui_tree"), stop);
+                        typed = screen.Run(Act("type", "text", "x", "screenshot", false), stop);
+                        click = screen.Run(Act("click", "x", ix, "y", iy, "screenshot", false), stop);
+                        // A solid window of a program nobody hides, in front of the left half of the hidden one.
+                        using (var cover = new Form { FormBorderStyle = FormBorderStyle.None, BackColor = System.Drawing.Color.Blue, StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(rc.L - 40, rc.T - 40), Size = new System.Drawing.Size((rc.R - rc.L) / 2 + 40, rc.B - rc.T + 80), TopMost = true }) {
+                            cover.Show(); pump();
+                            covered = screen.Run(Act("screenshot"), stop);
+                            int rx = ScreenMath.ToImage(rc.R - 60 - display.X, mw, display.Width);
+                            clickRight = screen.Run(Act("click", "x", rx, "y", iy, "screenshot", false), stop);
+                        }
+                    }
+                } catch (Exception e) { failure = e.ToString(); }
+            }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join();
+            Assert(failure == null, "The live hidden-programs run threw: " + failure);
+            Func<Dictionary<string, object>, int, int, System.Drawing.Color> pixel = delegate(Dictionary<string, object> shot, int x, int y) {
+                Assert(Wire.Flag(shot, "ok"), "A screenshot: " + Wire.Text(shot, "error"));
+                using (var ms = new MemoryStream(Convert.FromBase64String(Wire.Text(shot, "image_b64")))) using (var bmp = new System.Drawing.Bitmap(ms))
+                    return bmp.GetPixel(ScreenMath.ToImage(x - display.X, mw, display.Width), ScreenMath.ToImage(y - display.Y, mh, display.Height));
+            };
+            int cx = (rc.L + rc.R) / 2, cy = (rc.T + rc.B) / 2;
+            Func<System.Drawing.Color, bool> red = delegate(System.Drawing.Color c) { return c.R > 150 && c.G < 90 && c.B < 90; };
+            Func<System.Drawing.Color, bool> dark = delegate(System.Drawing.Color c) { return c.R < 40 && c.G < 40 && c.B < 40; };
+            Func<System.Drawing.Color, bool> blue = delegate(System.Drawing.Color c) { return c.B > 150 && c.R < 90 && c.G < 90; };
+            Assert(red(pixel(plain, cx, cy)), "Test setup: with nothing hidden the window shows, red: " + pixel(plain, cx, cy));
+            Assert(dark(pixel(hidden, cx, cy)) && dark(pixel(hidden, rc.L + 5, rc.T + 5)) && dark(pixel(hidden, rc.R - 5, rc.B - 5)), "A hidden program's window is black in the screenshot: " + pixel(hidden, cx, cy));
+            Assert(blue(pixel(covered, rc.L + 60, cy)) && dark(pixel(covered, rc.R - 60, cy)), "A solid window in front stays visible, and the rest of the hidden window stays black: " + pixel(covered, rc.L + 60, cy) + " " + pixel(covered, rc.R - 60, cy));
+            Assert(front, "Test setup: the hidden program's window took the foreground: " + ForegroundInfo());
+            Assert(!Wire.Flag(tree, "ok") && Wire.Text(tree, "error").Contains("rules hide"), "ui_tree of a hidden program is refused: " + Wire.Text(tree, "error"));
+            Assert(!Wire.Flag(typed, "ok") && Wire.Text(typed, "error").Contains("rules hide"), "Keys typed to a hidden program are refused: " + Wire.Text(typed, "error"));
+            Assert(!Wire.Flag(click, "ok") && Wire.Text(click, "error").Contains("rules hide") && !Wire.Flag(clickRight, "ok") && Wire.Text(clickRight, "error").Contains("rules hide"), "A click on a hidden program is refused: " + Wire.Text(click, "error") + " / " + Wire.Text(clickRight, "error"));
+        } finally { Screen.Hide = saved; try { peer.Kill(); } catch (Exception) { } peer.Dispose(); }
+        Console.WriteLine("PASS hidden programs live: a hidden window is black in a screenshot, a solid window in front stays visible, and a click, typing and ui_tree on it are refused");
+    }
     static string ForegroundInfo() { IntPtr fg = Win.GetForegroundWindow(); uint pid; Win.GetWindowThreadProcessId(fg, out pid); var t = new StringBuilder(200); GetWindowText(fg, t, 200); string name = ""; try { name = Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { } return fg + " pid " + pid + " " + name + " \"" + t + "\" (this process " + Process.GetCurrentProcess().Id + ")"; }
     // Needs a Windows desktop session: real capture, input and windows.
     static void LiveScreenTests() {
@@ -3113,6 +3244,22 @@ public static class AppTests {
         Assert(!reads(b => rulesOf(b)["protected_programs"] = "Outlook") && !reads(b => rulesOf(b)["protected_programs"] = names(51, 5)) && reads(b => rulesOf(b)["protected_programs"] = names(50, 5)), "a list holds at most 50 entries");
         Assert(!reads(b => rulesOf(b)["protected_programs"] = names(1, 101)) && reads(b => rulesOf(b)["protected_programs"] = names(1, 100)), "a program name is at most 100 characters");
         Assert(!reads(b => rulesOf(b)["protected_folders"] = names(1, 261)) && reads(b => rulesOf(b)["protected_folders"] = names(1, 260)), "a folder is at most 260 characters");
+        // hidden_programs (1.1.0): read when it is there, nothing hidden when it is not (a relay before 1.1.0), and the
+        // limits of a program list. device.json keeps it.
+        {
+            RulesDoc d4; string t4; Hours h4; long s4;
+            var b4 = RulesAnswer("0123abcd", rulesGood(), now, now + 691200, now, now + 100);
+            Assert(Rules.ReadAnswer(b4, out d4, out t4, out h4, out s4) && d4.Hidden.Count == 0, "an answer with no hide list hides nothing");
+            rulesOf(b4)["hidden_programs"] = new System.Collections.ArrayList(new object[] { "KeePass.exe", " Bank " });
+            Assert(Rules.ReadAnswer(b4, out d4, out t4, out h4, out s4) && d4.Hidden.Count == 2 && d4.Hidden[0] == "KeePass.exe" && d4.Hidden[1] == "Bank", "the hide list comes through, trimmed");
+            var saved = Wire.Json().Deserialize<Dictionary<string, object>>(Wire.Json().Serialize(Rules.ToMap(d4)));
+            var back = Rules.Parse(saved);
+            Assert(saved.ContainsKey("hidden_programs") && back != null && back.Hidden.Count == 2 && back.Hidden[1] == "Bank", "device.json keeps the hide list");
+            saved.Remove("hidden_programs");
+            Assert(Rules.Parse(saved) != null && Rules.Parse(saved).Hidden.Count == 0, "a device.json from 1.0.0 has none, and hides nothing");
+        }
+        Assert(!reads(b => rulesOf(b)["hidden_programs"] = "KeePass") && !reads(b => rulesOf(b)["hidden_programs"] = null) && !reads(b => rulesOf(b)["hidden_programs"] = names(51, 5)) && reads(b => rulesOf(b)["hidden_programs"] = names(50, 5))
+            && !reads(b => rulesOf(b)["hidden_programs"] = names(1, 101)) && reads(b => rulesOf(b)["hidden_programs"] = names(1, 100)) && !reads(b => rulesOf(b)["hidden_programs"] = new System.Collections.ArrayList(new object[] { "a\u0001b" })), "the hide list has the limits of a program list, and a bad one fails the whole answer");
         Assert(!reads(b => rulesOf(b)["protected_programs"] = new System.Collections.ArrayList(new object[] { 5 })) && !reads(b => rulesOf(b)["protected_programs"] = new System.Collections.ArrayList(new object[] { "a\u0001b" }))
             && !reads(b => rulesOf(b)["protected_programs"] = new System.Collections.ArrayList(new object[] { "  " })), "an entry is text, without control characters, and not empty");
         Assert(!reads(b => b.Remove("rules_tag")) && !reads(b => b["rules_tag"] = "bad tag!") && !reads(b => b["rules_tag"] = new string('a', 65)) && !reads(b => b["rules_tag"] = 5) && reads(b => b["rules_tag"] = new string('a', 64)), "the tag is 1 to 64 letters or digits");
@@ -3197,6 +3344,20 @@ public static class AppTests {
         Assert(check(fake, Wire.Map("type", "get_file", "path", "relative.txt")) == null, "a bad path is the file code's to refuse");
         var freeInstall = make(); Give(freeInstall, "t2", RulesMap("allow", "allow", "allow", "allow", "allow", NoNames, new string[] { Path.Combine(dir, "protected") }), now, now + 691200);
         Assert((check(freeInstall, Wire.Map("type", "programs", "action", "install", "path", protectedFile, "rules_tag", "t2")) ?? "").StartsWith("protected_folder:") && check(freeInstall, Wire.Map("type", "programs", "action", "install", "path", Path.Combine(dir, "setup.exe"), "rules_tag", "t2")) == null, "an installer inside a protected folder is refused, one elsewhere goes ahead");
+        // A screen frame needs the current hide list: no tag or the stored one goes ahead, another gets a check-in first,
+        // and a tag the check-in does not bring is refused, since the picture might show a program hidden since.
+        {
+            var f = make();
+            Func<string, Dictionary<string, object>> tagged = delegate(string tag) { var fr = Act("screenshot"); if (tag != null) fr["rules_tag"] = tag; return fr; };
+            Assert(check(f, tagged(null)) == null && check(f, tagged("t1")) == null && f.CatchUps == 0, "a screen frame with no tag or the stored one goes ahead with no check-in");
+            var hiding = RulesMap("approve", "allow", "never", "approve", "allow", NoNames, NoNames); hiding["hidden_programs"] = new System.Collections.ArrayList(new object[] { "KeePass.exe" });
+            f.OnCatchUp = delegate { Give(f, "t9", hiding, now, now + 691200); return true; };
+            Assert(check(f, tagged("t9")) == null && f.CatchUps == 1 && f.Own.Now().Doc.Hidden.Count == 1, "a newer tag gets a check-in, and the new list is in force before the frame runs");
+            f.OnCatchUp = delegate { return false; };
+            Assert((check(f, tagged("t10")) ?? "").StartsWith("rules_stale:") && f.CatchUps == 2, "a tag the check-in does not bring is refused rules_stale");
+            Assert((check(f, Wire.Map("type", "control", "action", "request_full_control", "rules_tag", "t11")) ?? "").StartsWith("rules_stale:"), "so is a control frame");
+            Assert(Rules.Check(null, false, tagged("t12"), stop) == null, "a one-off session has no hide list and reads no tag");
+        }
         // A one-off session has no rules and no saved-PC frames.
         Assert((Rules.Check(null, false, Wire.Map("type", "power", "action", "restart"), stop) ?? "").StartsWith("not_saved_pc:") && (Rules.Check(null, false, Wire.Map("type", "programs", "action", "list"), stop) ?? "").StartsWith("not_saved_pc:"), "a one-off session refuses the saved-PC frames");
         Assert(Rules.Check(null, false, Wire.Map("type", "run", "command", "shutdown /r"), stop) == null && Rules.Check(null, false, Wire.Map("type", "put_file", "path", protectedFile), stop) == null, "and judges nothing else");
@@ -3702,8 +3863,19 @@ public static class AppTests {
         }
         return 0;
     }
+    // The hidden program of the hidden-programs live test: a copy of this exe named hide-peer.exe shows a red window with
+    // no frame at x, y (physical pixels), lets the parent take the foreground, and prints "ready" once it is shown.
+    static int HidePeerWindow(int x, int y, int parent) {
+        Application.EnableVisualStyles();
+        using (var form = new Form { Text = "hide peer", FormBorderStyle = FormBorderStyle.None, BackColor = System.Drawing.Color.Red, StartPosition = FormStartPosition.Manual, Location = new System.Drawing.Point(x, y), Size = new System.Drawing.Size(400, 300), TopMost = true }) {
+            form.Shown += delegate { form.Activate(); AllowSetForegroundWindow(parent); Console.Out.WriteLine("ready"); Console.Out.Flush(); };
+            Application.Run(form);
+        }
+        return 0;
+    }
     public static int Main(string[] args) {
         if (args.Length == 2 && args[0] == "--peer") { Screen.Dpi(); return PeerWindow(int.Parse(args[1])); }
+        if (args.Length == 4 && args[0] == "--hide-peer") { Screen.Dpi(); return HidePeerWindow(int.Parse(args[1]), int.Parse(args[2]), int.Parse(args[3])); }
         if (args.Length == 2 && args[0] == "--sleep") { Thread.Sleep(int.Parse(args[1])); return 0; } // a stand-in program for the close tests
         if (args.Length == 2 && args[0] == "--exit") return int.Parse(args[1]); // a stand-in installer for the install tests
         if (args.Length >= 2 && args[0] == "--record") { File.WriteAllText(args[1], Environment.CommandLine, new UTF8Encoding(false)); return 0; } // a stand-in installer that keeps the command line it got
@@ -3869,10 +4041,12 @@ public static class AppTests {
             } finally { RestartResume.Disarm(resume); }
             Console.WriteLine("PASS reconnect path/deadline constraints and one-time startup registration/removal");
             ScreenPureTests(dir);
+            HidingMathTests();
             FullControlTests(dir);
             ClientRuleTests(dir);
             LaneTests();
             LiveScreenTests();
+            HideLiveTests(dir);
             FooterReaderTests();
             DeviceLinkTests();
             SetupRuleTests();

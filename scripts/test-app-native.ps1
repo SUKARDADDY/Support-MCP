@@ -5,7 +5,10 @@
 # build-app.ps1 uses. The tests still run on the framework installed on this PC,
 # so the references do not change what they exercise. They make the compile fail
 # if the app or the tests call a method that 4.5.2 lacks.
-param([Parameter(Mandatory = $true)][string]$ReferenceDir, [string]$WorkDir = (Join-Path $env:TEMP ('support-mcp-native-' + [Guid]::NewGuid().ToString('N'))))
+# -RequireDesktop fails the run unless the live hidden-programs test passed. That test needs a signed-in desktop, which
+# the CI runner (session 0) does not have, so there it only prints SKIP and this script warns. Run it with
+# -RequireDesktop on a signed-in Windows desktop to decide the check.
+param([Parameter(Mandatory = $true)][string]$ReferenceDir, [string]$WorkDir = (Join-Path $env:TEMP ('support-mcp-native-' + [Guid]::NewGuid().ToString('N'))), [switch]$RequireDesktop)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . (Join-Path $PSScriptRoot 'app-references.ps1')
@@ -22,4 +25,8 @@ $lines = & $exe 2>&1 | ForEach-Object { "$_"; Write-Host "$_" }
 $code = $LASTEXITCODE
 if ($code -ne 0) { throw "Native tests failed with exit code $code." }
 if (-not ($lines -match '^PASS executable session overlay')) { throw 'Native tests ended before the last check.' }
+if (-not ($lines -match '^PASS hidden programs live')) {
+    if ($RequireDesktop) { throw 'The live hidden-programs test did not pass. It needs a signed-in desktop; see its SKIP line above.' }
+    Write-Host '::warning::The live hidden-programs test was skipped (no desktop). Run scripts/test-app-native.ps1 -RequireDesktop on a signed-in Windows desktop to decide it.'
+}
 Write-Host 'Native tests passed.'
