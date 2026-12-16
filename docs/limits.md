@@ -4,7 +4,7 @@ This page lists what the relay and the PC app cannot do and the limits they enfo
 
 Back to the [README](../README.md).
 
-- Windows only. The app needs .NET Framework 4.5.2 or later and working TLS 1.2
+- Windows and Mac. The Windows app needs .NET Framework 4.5.2 or later and working TLS 1.2
   with the normal Windows certificate checks, and runs on Windows 7 to 11.
   Windows 10 and 11 include both. Windows 8.1 ships .NET 4.5.1 and needs the
   4.5.2 update. Windows 7 ships only .NET 3.5.1, so it needs .NET Framework
@@ -15,7 +15,16 @@ Back to the [README](../README.md).
   moves files. That test predates screen control and full control, which were
   tested on Windows 11 only. The PowerShell agent targets Windows PowerShell 5.1, which ships
   with Windows 10 and 11.
-- Nothing is signed. The app shows a SmartScreen warning (see
+- The Mac apps need an Apple silicon Mac with macOS 14 or later. They are
+  signed with the project's own certificate, not an Apple Developer ID, so
+  macOS blocks the first open of a download until the person chooses **Open
+  Anyway** (see [SECURITY.md](../SECURITY.md#the-mac-apps)). A Mac refuses
+  `block_input`, `send_sas` and `request_full_control`: a saved Mac's control
+  is chosen at setup, and a one-off session on a Mac runs as the person and
+  never has full control. A Mac refuses `restart_pc` while FileVault is on. A
+  Mac takes an update at its next check-in, since the relay's update rings are
+  for Windows only. [Saved Macs](saved-pcs.md#saved-macs) has the details.
+- The Windows app is not signed. It shows a SmartScreen warning (see
   [Unsigned app](security-model.md#unsigned-app)). `irm | iex` content has no Mark of the Web, so
   SmartScreen doesn't apply to the PowerShell agent, but Defender heuristics
   could still flag either on some machines.
@@ -26,7 +35,7 @@ Back to the [README](../README.md).
 - Full control works on the console session only, not in Remote Desktop
   sessions. It follows the console through sign-out, sign-in, lock and a user
   switch. Before anyone signs in there is no corner window.
-- The app is unsigned, and it installs a service. Antivirus may remove or block
+- The Windows app is unsigned, and it installs a service. Antivirus may remove or block
   it, which is why the download page says "If your antivirus removes the file,
   tell support." The backstop task does not depend on the app's file.
 - Normal mode works in the customer's own desktop session only. It cannot see or

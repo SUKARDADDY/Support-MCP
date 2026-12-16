@@ -4,6 +4,10 @@ This page explains how a support session runs between your AI client, the relay 
 
 Back to the [README](../README.md).
 
+The steps below are for a Windows PC. On a Mac, the link's page offers
+`Support Join.app`, which runs as the person, installs nothing and never has full
+control. [Saved Macs](saved-pcs.md#saved-macs) describes it.
+
 1. You call `session_create`. It returns a link that works once, within 10 minutes.
 2. You send the link to the customer. They download the app and run it. Windows
    warns that the app is unsigned, and the download page shows them how to

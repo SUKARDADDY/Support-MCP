@@ -1,6 +1,6 @@
 # Saved PCs
 
-This page covers PCs a team saves for later access: rules and approvals, setup, updates, the tray and uninstalling.
+This page covers PCs a team saves for later access: rules and approvals, setup, updates, the tray, uninstalling and saved Macs.
 
 Back to the [README](../README.md).
 
@@ -8,7 +8,9 @@ Each workspace can keep customers, their sites and their saved PCs, so a team
 knows which PC is whose. A PC joins with its own long-lived key, which is not
 tied to a 24-hour session. A PC's owner can install the Windows app on it
 permanently, as a saved PC. The support team lists, pairs and connects to saved
-PCs. One-off support links work as before.
+PCs. One-off support links work as before. A Mac can be a saved PC too: the
+setup, update, tray and uninstall sections below describe Windows, and
+[Saved Macs](#saved-macs) covers the Mac.
 
 Version 1.0.0 enforces the team's rules for saved PCs, on the relay and on the PC
 itself: restarts, shutdowns, installs, uninstalls, closing programs and files in
@@ -166,6 +168,8 @@ the same way. `put_file` and `get_file` are checked against the protected folder
 a Windows tool such as `shutdown.exe` or `msiexec.exe`, never what looks like an uninstaller such as
 `unins000.exe`) and refuses arguments that restart or uninstall. For a vendor's `.exe` these checks
 are a guardrail, not a boundary: what it does with its own other arguments is its own.
+On a Mac, `install_program` takes a `.pkg`, `.dmg` or `.zip` that Gatekeeper accepts, and
+`uninstall_program` keeps a removed app for 7 days.
 
 **The PC enforces them too.** Every check-in answer carries the rules in force for that
 PC. The PC keeps them on disk, checks every action itself, and refuses what they forbid

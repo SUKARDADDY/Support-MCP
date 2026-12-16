@@ -46,9 +46,11 @@ deploy without Windows. You need Windows only to change the app: see
    With the bundle of a tagged release unchanged, you can use the signature and
    the `released` time from that GitHub release. If you build your own app, it
    needs your own release key. Right after a signed deploy, ring the PCs that are
-   due it (step 4 of that section). `DEFAULT_TIME_ZONE` is the time zone a team's
-   business hours use until the team sets its own: an IANA name such as
-   `Asia/Jerusalem`, and UTC when it is empty or not a time zone. The file also
+   due it (step 4 of that section). Saved Macs are offered an update, and
+   `/install` gets its "On a Mac" section, only when you set two Worker secrets,
+   `MAC_RELEASE_NOTE` and `MAC_RELEASE_SIGNATURE`; the same section says how.
+   `DEFAULT_TIME_ZONE` is the time zone a team's business hours use until the
+   team sets its own: an IANA name such as `Asia/Jerusalem`, and UTC when it is empty or not a time zone. The file also
    has one Cron Trigger, hourly. It finds saved PCs that have not been seen for 7
    days, rings connected PCs that are due an update, and deletes notifications
    older than 30 days. If you deploy with a copy of the file, give the copy the

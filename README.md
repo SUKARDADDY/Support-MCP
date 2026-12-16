@@ -9,6 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/SUKARDADDY/Support-MCP?color=2F5BFF&label=release)](https://github.com/SUKARDADDY/Support-MCP/releases/latest)
 [![MCP: 37 tools](https://img.shields.io/badge/MCP-37%20tools-2F5BFF)](#mcp-tools)
 [![Windows 7 to 11](https://img.shields.io/badge/Windows-7%20to%2011-16213D)](docs/limits.md)
+[![macOS 14 or later, Apple silicon](https://img.shields.io/badge/macOS-14%2B%2C%20Apple%20silicon-16213D)](docs/saved-pcs.md#saved-macs)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20Durable%20Objects-F38020?logo=cloudflare&logoColor=white)](https://developers.cloudflare.com/durable-objects/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0E8457)](LICENSE)
 
@@ -18,7 +19,7 @@
 
 Support-MCP is an MCP server that runs on Cloudflare Workers. Your AI agent, in
 Claude Code, Codex, Cursor, VS Code or any other MCP client, uses it to see,
-control and run commands on a customer's Windows PC. The customer opens a link
+control and run commands on a customer's Windows PC or Mac. The customer opens a link
 and runs a small app, or keeps the app installed as a saved PC. Your team's rules
 decide what the agent may do to a saved PC, and the risky actions wait for a
 technician to approve them with a code.
@@ -82,14 +83,14 @@ AI agent does the diagnosis and the fix while a person watches.
 ## What it does
 
 **For the person at the PC**
-- One link and one small app, on Windows 7 to 11. A one-off session leaves nothing behind when it ends.
+- One link and one small app, on Windows 7 to 11 or on an Apple silicon Mac with macOS 14 or later. A one-off session leaves nothing behind on Windows. On a Mac it installs nothing and resets its permissions at the end.
 - They see that support is connected the whole time, and can end it at any moment. A session lasts at most 24 hours.
 - If they don't give full control, support carries on with the screen and commands as the signed-in user.
 - When they move the mouse or type, support's input pauses for 3 seconds.
 
 **For your AI agent**
-- 37 MCP tools: the screen, mouse and keyboard, PowerShell as the user or as SYSTEM, files, restarts, installs and programs.
-- Full control works through UAC prompts, the lock screen and the sign-in screen, and carries on after a restart.
+- 37 MCP tools: the screen, mouse and keyboard, PowerShell as the user or as SYSTEM (zsh as the person or as root on a Mac), files, restarts, installs and programs.
+- On Windows, full control works through UAC prompts, the lock screen and the sign-in screen, and carries on after a restart. On a Mac, full control works at the login window.
 - Nothing to run on your machine. The relay is the MCP server, and clients sign in to it with OAuth.
 - A built-in agent on the relay can take a task on its own, within the team's spending caps.
 
@@ -125,7 +126,8 @@ PC and you watch. Technicians can follow along in the
 
 **Host your own relay.** You need a Cloudflare account with a zone for the hostname,
 Node 22 and `wrangler`. The repository includes the built Windows app, so you don't
-need Windows to deploy. Follow [docs/deploy.md](docs/deploy.md).
+need Windows to deploy. The Mac app comes from the GitHub releases tagged
+`mac-v<version>`. Follow [docs/deploy.md](docs/deploy.md).
 
 ## How it works
 
@@ -140,7 +142,7 @@ flowchart LR
 - **A one-off session** starts with `session_create`. The customer runs the app from
   the link and allows it, the app connects to the relay, and your agent's tool calls
   reach the PC through it. [How a session works](docs/how-it-works.md).
-- **A saved PC** keeps a small service and a tray icon, holds a doorbell connection
+- **A saved PC** keeps a small service and a tray icon (a menu bar item on a Mac), holds a doorbell connection
   to the relay, and notices `device_connect` within seconds while it is online.
   [Saved PCs](docs/saved-pcs.md).
 - **A team** shares one relay, with roles, sign-in and a log of every action.
@@ -188,6 +190,9 @@ takes a `session_id`, and the relay never picks a session for you.
 | Working together | `people_list`, `session_participants`, `session_handover`, `escalation` |
 | The built-in agent | `agent_start`, `agent_status`, `agent_control` |
 
+A Mac refuses `block_input`, `send_sas` and `request_full_control`. A saved Mac's
+control is chosen when Support is set up on it.
+
 <details>
 <summary>What each tool takes and returns</summary>
 
@@ -196,12 +201,12 @@ takes a `session_id`, and the relay never picks a session for you.
 | `session_create` | `windows_mode` `app` (default) returns `{session_id, windows_mode, download_url, one_liner, code_expires_at}`; `powershell` returns `{session_id, windows_mode, one_liner, code_expires_at}` |
 | `session_list` | every session with its state, expiry and machine |
 | `session_status` | state, `windows_mode`, machine, user, expiry, `startup_expires_at` while waiting, whether the client is attached, `client_version`, `client_agent`, last audit rows. App sessions add `elevated`, `control` (`full`, `normal` or `null`), `caps`, and when the app reports them `desktop`, `paused_until` and `input_blocked_until`. A saved PC's session also adds `rules` (the rules in force for the PC) and `approval` (an action waiting for approval, or `null`) |
-| `run` | runs PowerShell on the customer's PC. `as` is `user` (default) or `system`. Under full control `user` is the signed-in console user, with administrator rights when that user has them, and fails with `nobody is signed in; use as: "system"` at the sign-in screen; `system` is SYSTEM. In normal mode the relay refuses `system`. Returns exit code, stdout, stderr, timed_out |
+| `run` | runs PowerShell on the customer's PC. `as` is `user` (default) or `system`. Under full control `user` is the signed-in console user, with administrator rights when that user has them, and fails with `nobody is signed in; use as: "system"` at the sign-in screen; `system` is SYSTEM. In normal mode the relay refuses `system`. On a Mac, `run` uses zsh, and `system` is root. Returns exit code, stdout, stderr, timed_out |
 | `put_file` | writes base64 data to a path, with append for chunking. As SYSTEM under full control |
 | `get_file` | reads a byte range as base64, with `eof` for chunking. As SYSTEM under full control |
-| `restart_pc`, `shutdown_pc` | restart or shut down a saved PC: `{session_id, delay_s?}`, `delay_s` 5 to 600, default 30. The call answers `{ok: true, at}` before the PC acts, and forces programs closed, so unsaved work is lost. Governed by the team's rules. Full control only |
+| `restart_pc`, `shutdown_pc` | restart or shut down a saved PC: `{session_id, delay_s?}`, `delay_s` 5 to 600, default 30. The call answers `{ok: true, at}` before the PC acts, and forces programs closed, so unsaved work is lost. Governed by the team's rules. Full control only. A Mac refuses `restart_pc` while FileVault is on |
 | `list_programs` | the installed programs (`id`, `name`, `version`, `publisher`) and the running ones (`name`, `pid`, `session`) of a saved PC. It only reads, so the rules never refuse it |
-| `install_program` | runs an installer that is already on a saved PC (use `put_file` first): `{session_id, path, args?, timeout_s?}`. A `.msi` runs silent; an `.exe` runs with `args`. `timeout_s` is 10 to 600, default 300. Returns `{ok, exit_code}`. It runs as SYSTEM. Governed by the team's rules. Full control only |
+| `install_program` | runs an installer that is already on a saved PC (use `put_file` first): `{session_id, path, args?, timeout_s?}`. A `.msi` runs silent; an `.exe` runs with `args`. On a Mac it takes a `.pkg`, `.dmg` or `.zip` that Gatekeeper accepts. `timeout_s` is 10 to 600, default 300. Returns `{ok, exit_code}`. It runs as SYSTEM. Governed by the team's rules. Full control only |
 | `uninstall_program` | removes a program by its `list_programs` id: `{session_id, program_id, timeout_s?}`. Returns `{ok, exit_code}`. Governed by the team's rules. Full control only |
 | `close_program` | closes a running program by `name` or `pid`: `{session_id, name \| pid, force?}`. Without `force` it asks the program's windows to close; with `force` it ends what is left and unsaved work is lost. Returns `{ok, closed}`. Governed by the team's rules |
 | `session_end` | tells the client to stop and marks the session ended |
@@ -216,10 +221,10 @@ takes a `session_id`, and the relay never picks a session for you.
 | `agent_control` | `{task_id, action}` with `pause`, `resume` or `stop`. Needs `sessions.control` |
 | `screenshot`, `click`, `move_mouse`, `drag`, `scroll`, `type_text`, `press_key`, `wait`, `zoom` | the screen, mouse and keyboard, one tool per action. A screenshot comes back as an image, then the size, display and desktop (`default`, or `secure` for UAC, the lock and sign-in screens and Ctrl+Alt+Del) as JSON. Every input takes `screenshot:false` to skip the screenshot that follows it. An input that switched the desktop and left no screenshot still succeeds, with the note "input sent; no screenshot". `press_key` refuses Win+L, which Windows ignores: lock with `run` as `user` and `rundll32.exe user32.dll,LockWorkStation` |
 | `ui_tree`, `ui_act` | a fallback for when a screenshot and zoom are not enough: read a window's controls and act on one by its ref, through UI Automation. Each `ui_tree` line ends with the verbs `ui_act` can use on that control (`[12] Button "OK" (640,412) invoke,focus`), or with `disabled` for a greyed-out control; a verb the control does not support is refused, so click its coordinates instead. Agents do better working from screenshots, zoom for small text and Ctrl+F in the app for text on a long page |
-| `block_input` | lock the customer's mouse and keyboard for up to 10 minutes; it lifts by itself, and Ctrl+Alt+Del lifts it at once. Full control only |
-| `send_sas` | send Ctrl+Alt+Del. Full control only |
+| `block_input` | lock the customer's mouse and keyboard for up to 10 minutes; it lifts by itself, and Ctrl+Alt+Del lifts it at once. Full control only. Windows only: a Mac refuses it |
+| `send_sas` | send Ctrl+Alt+Del. Full control only. Windows only: a Mac refuses it |
 | `type_secret` | type a secret the operator supplied in the conversation into the focused field, such as the Windows password on the sign-in screen. At that screen the model types the password with this tool if the operator gave it one, and stops and asks if not. It works in normal mode too. It is never logged or returned, and a failure says only `type_secret failed` |
-| `request_full_control` | from normal mode, ask the customer for full control: the app shows the same question, then Windows its UAC prompt. On Allow and Yes the session continues under full control |
+| `request_full_control` | from normal mode, ask the customer for full control: the app shows the same question, then Windows its UAC prompt. On Allow and Yes the session continues under full control. Windows only: a Mac refuses it |
 
 Add `?ui=0` to the MCP URL to hide `ui_tree` and `ui_act`; any other value is a
 400 error. The old `?shape=` parameter is gone: the server offers only the tools
@@ -244,8 +249,10 @@ you use it:
 - Use it only on a computer whose owner asked for support and agreed to the
   session. You are responsible for following the law where you and the
   customer are.
-- Tell the customer who you are before you send the link. The app is unsigned,
-  and anyone can ask a customer to run an unsigned program.
+- Tell the customer who you are before you send the link. The Windows app is
+  unsigned. The Mac app is signed only with the project's own certificate, not an
+  Apple Developer ID, so macOS asks the person to choose **Open Anyway**. Anyone
+  can ask a customer to run a program like that.
 - Screenshots, and the text you type, go to your AI model provider. Don't open
   a session on a screen you may not share with it. With the built-in agent the
   relay sends them to the team's own provider (see [Built-in agent](docs/built-in-agent.md)
@@ -257,8 +264,8 @@ you use it:
 - The window shows that access exists. It doesn't limit what you can do. The
   team's rules limit restarts, shutdowns, installs, uninstalls, closing programs
   and protected folders on a saved PC, and nothing else: under full control a
-  raw `run` command and the screen tools still have SYSTEM rights, and what you
-  change stays changed after the session ends. See
+  raw `run` command and the screen tools still have SYSTEM rights (`run` has root
+  on a Mac), and what you change stays changed after the session ends. See
   [Rules and approvals](#rules-and-approvals) for what is and is not enforced.
 - The UAC prompt, the app's dialogs, the window and the **End session** button
   are how the customer agrees to the session and stops it. Keep them in any
@@ -282,14 +289,14 @@ notification click limitation, SmartScreen and the free-plan ceilings are in
 | Page | What it covers |
 |---|---|
 | [How it works](docs/how-it-works.md) | A one-off session step by step, full control and limited support, the PowerShell alternative, Windows modes, and the architecture |
-| [Saved PCs](docs/saved-pcs.md) | Pairing and setup, rules and approvals in full, updates, the tray, uninstalling |
+| [Saved PCs](docs/saved-pcs.md) | Pairing and setup, rules and approvals in full, updates, the tray, uninstalling, saved Macs |
 | [Teams, sign-in and working together](docs/teams.md) | Workspaces, roles and permissions, signing in, invites, handover and the queue |
 | [The built-in agent](docs/built-in-agent.md) | Tasks the relay runs on its own, models, keys and spending caps |
 | [MCP clients](docs/mcp-clients.md) | Setting up Claude Code, Codex, Cursor and VS Code, and every refusal code |
 | [The technician app](docs/technician-app.md) | Install, sign-in, each screen, updates |
 | [Security model](docs/security-model.md) | The full design: what is enforced, where, and what is not |
 | [Deploy your own relay](docs/deploy.md) | Cloudflare setup, the database, Access, and running it locally |
-| [Development](docs/development.md) | Building the Windows app, releases and signing, tests |
+| [Development](docs/development.md) | Building the Windows app, Windows and Mac releases and signing, tests |
 | [Relay v1 spec](docs/relay-v1-spec.md) | The wire protocol and the HTTP API |
 | [Sign-in setup](docs/sign-in-setup.md) | Email links, Google and Microsoft sign-in |
 | [Limits](docs/limits.md) | What it can't do, and the numbers it enforces |
@@ -297,8 +304,9 @@ notification click limitation, SmartScreen and the free-plan ceilings are in
 
 ## Limits
 
-- Windows only, 7 to 11. The app needs .NET Framework 4.5.2 or later, which Windows 7 and 8.1 must install first.
-- The app is unsigned, so Windows SmartScreen warns the customer. The download page shows them how to continue.
+- Windows 7 to 11, and Apple silicon Macs with macOS 14 or later. The Windows app needs .NET Framework 4.5.2 or later, which Windows 7 and 8.1 must install first.
+- The Windows app is unsigned, so Windows SmartScreen warns the customer. The download page shows them how to continue.
+- The Mac app is signed with the project's own certificate, not an Apple Developer ID, so macOS asks for **Open Anyway** once. A Mac refuses `block_input`, `send_sas` and `request_full_control`, and refuses `restart_pc` while FileVault is on.
 - The rules cover restarts, shutdowns, installs, uninstalls, closing programs and protected folders. They are not a wall around raw commands or the screen tools.
 - One technician drives a session at a time.
 
