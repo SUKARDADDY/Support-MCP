@@ -135,7 +135,7 @@ A provider is one file and one line.
 ## Invite the first people
 
 Signing in does not add anyone to a team. Add people as members first, with
-the team API (see [Teams](../README.md#teams)), or list yourself in
+the team API (see [Teams](teams.md#teams)), or list yourself in
 `DEPLOYMENT_ADMINS`. A person's identity is their lowercased email address, and
 that address must be one their Google or Microsoft account (or inbox) proves.
 

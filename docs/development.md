@@ -156,7 +156,7 @@ compiled against the 4.5.2 references and the compile fails if the app or the
 tests call a method 4.5.2 lacks. They still run on the build PC's framework, so
 they cannot catch a method that is missing at run time on 4.5.2 by themselves;
 the reference assembly build does that. The first connection from a real
-Windows 7 PC was checked live (see [Limits](../README.md#limits)).
+Windows 7 PC was checked live (see [Limits](limits.md)).
 
 The saved PC roles (the setup wizard, `--device-install`, `--device-service`,
 `--device-ask`, `--tray`, `--uninstall` and `--device-remove`) are built in `src/agent-app.cs`
