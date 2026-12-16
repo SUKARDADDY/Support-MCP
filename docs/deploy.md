@@ -50,12 +50,19 @@ deploy without Windows. You need Windows only to change the app: see
    `/install` gets its "On a Mac" section, only when you set two Worker secrets,
    `MAC_RELEASE_NOTE` and `MAC_RELEASE_SIGNATURE`; the same section says how.
    `DEFAULT_TIME_ZONE` is the time zone a team's business hours use until the
-   team sets its own: an IANA name such as `Asia/Jerusalem`, and UTC when it is empty or not a time zone. The file also
-   has one Cron Trigger, hourly. It finds saved PCs that have not been seen for 7
-   days, rings connected PCs that are due an update, and deletes notifications
-   older than 30 days. If you deploy with a copy of the file, give the copy the
-   same `[triggers]` block. A free account allows a few Cron Triggers in all, so
-   check how many it already uses.
+   team sets its own: an IANA name such as `Asia/Jerusalem`, and UTC when it is empty or not a time zone.
+   `KEEP_DAYS` is how many whole days the relay keeps a session's log, a built-in
+   agent task's record and a closed queue item after they end. It is 90 in the
+   file. Your organisation picks its own value: `0` keeps them forever, and a value
+   that is not a whole number counts as 90. The team log is kept forever whatever
+   it says. See [What the relay keeps, and for how long](security-model.md#what-the-relay-keeps-and-for-how-long).
+   The file also has two Cron Triggers, both hourly. The one at minute 17 finds
+   saved PCs that have not been seen for 7 days, rings connected PCs that are due
+   an update, and deletes notifications older than 30 days. The one at minute 47
+   deletes records older than `KEEP_DAYS`. If you deploy with a copy of the file,
+   give the copy the same `[triggers]` block and `KEEP_DAYS`, or the cleanup never
+   runs. A free account allows 5 Cron Triggers in all, and this relay uses 2, so
+   check how many your account already uses.
 4. **Harden the zone.** Turn on **Always Use HTTPS** for the zone (SSL/TLS,
    Edge Certificates), so a link pasted without `https://` is redirected. The
    relay refuses `/j`, `/ws` and `/device/` over plain http either way. The relay

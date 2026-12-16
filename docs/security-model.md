@@ -714,7 +714,9 @@ apply to only one client say which.
     a PC's id and name, the first 8 characters of the session id and identities.
     They never hold a code, a key, typed text or a screenshot. A session's own log
     keeps what a session's log always kept.
-  - *What is still open.* Owner messages and screenshot storage are later releases.
+  - *What is still open.* Owner messages are a later release. How long the relay
+    keeps a PC's records, and how a team exports or erases them, is in
+    [What the relay keeps, and for how long](#what-the-relay-keeps-and-for-how-long).
     The team's rules limit five actions and protected folders, not everything a
     session can do: [Rules and approvals](#rules-and-approvals) lists what they
     leave open.
@@ -1281,6 +1283,68 @@ apply to only one client say which.
   "If your antivirus removes the file, tell support." Anyone can ask the
   customer to run an unsigned program, so tell the customer who you are before
   you send the link.
+
+## What the relay keeps, and for how long
+
+Each organisation that runs a relay picks its own keep time with `KEEP_DAYS` in its
+`wrangler.toml`: whole days, 90 by default. `0` keeps records forever, and a value that is
+not a whole number counts as 90. A cleanup on its own Cron Trigger (minute 47 of each hour,
+`src/purge.js`) deletes what ended more than `KEEP_DAYS` ago. Nothing here changes what the
+relay stores in the first place.
+
+- **A session's records.** Each session's Durable Object holds its log (every `run` with its
+  command text, file paths and sizes, screen actions, the reported PC and user names, who
+  drove and who else was on it, and how it ended) and its stored state. The workspace's
+  session list holds one row per session with its label, state, PC and user names and times.
+  Both go `KEEP_DAYS` after the session ended. A live session, one that ended more recently,
+  and one whose PC's pointer is not cleared yet are left alone: each session decides that
+  itself from its own state and end time.
+- **A purged session leaves a tombstone.** Its object then holds three values: the state
+  `ended`, the time it was purged and its workspace. The tombstone keeps the session's name
+  from ever being made again, and every route reads it as an ended session with no log rows.
+- **A built-in agent task's records.** The task's object holds the instructions, the
+  starter, the step records (up to 120 characters of each command, and paths) and the notes,
+  and the `agent_tasks` row holds the title, the summary the model wrote, the end reason and the
+  costs. Both go `KEEP_DAYS` after the task ended. A task row that still counts toward this
+  month's spending cap waits until the month is over, so the cleanup never lowers the
+  month's spend.
+- **Closed queue items** go `KEEP_DAYS` after they were closed, with their notes and
+  summaries. Open items stay until they are closed.
+- **Notifications** are deleted after 30 days by the other hourly run (`src/sweep.js`).
+- **A saved PC's own row** (its name, owner contact, fields and versions) stays until the PC
+  is removed. Removing a PC does not delete its sessions, tasks or queue items: they follow
+  the keep time, or an erase.
+- **The team log is kept forever.** Its rows form a hash chain, so no row can be removed
+  without breaking it. Rows such as `device_paired` and `device_session_started` name a PC
+  by its id and name, and the first 8 characters of a session id. Neither the cleanup nor an
+  erase deletes them, and an export includes them.
+- **The pace.** One cleanup run takes up to 15 tasks, every closed queue item past the keep
+  time, and up to 25 sessions in each of 4 workspaces, taken in turn. It makes at most 40 of
+  the 50 calls a free-plan run may make. A backlog, such as the first run after an upgrade,
+  drains over hours, a few dozen records an hour.
+- **What the cleanup and an erase cannot find.** A session is found through its workspace's
+  session list. If every update the session sent to that list failed (one object could not
+  reach the other), it has no row, and it is not deleted until it is found.
+
+A team can also export or erase one PC's records at once. Both are team API routes only:
+the technician app's sign-in gets 404 on them, and neither is an MCP tool.
+
+- **Export.** `GET /api/v1/w/<slug>/devices/<id>/export` needs `devices.view` and
+  `sessions.view`. It returns the PC with its site and customer, its tasks with their steps
+  and notes, its queue items, and its sessions with every log row, as JSON pages: follow
+  `next` until it is `null`. The team log rows that name the PC come only to a caller who
+  holds `audit.view`. A session counts only when its own stored PC id is the PC's, so a
+  one-off session whose label names the PC is left out.
+- **Erase.** `POST /api/v1/w/<slug>/devices/<id>/erase` deletes the same records now. It needs
+  the permission `data.manage`, which only admins hold by default, a person (never a service
+  token) and a fresh code from the person's own authenticator, as saving rules does. It is
+  refused with `409 busy` while the PC has a live session or a running task, before the code
+  is spent. One call takes up to 25 tasks and 25 sessions, and says `more: true` when the
+  rest needs another call. It works for the id of a PC that was removed. A task row that
+  still counts toward this month's spending cap is kept with its title, summary and end
+  reason blanked and its link to the PC cut, and goes with the cleanup. The team log records
+  `device_data_erased` with the PC's id, and keeps its earlier rows. An erase cannot be
+  undone.
 
 ## Rules and approvals
 
