@@ -116,6 +116,13 @@ h1, h2, h3, p { margin: 0; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .facts dd.mono { font-family: var(--mono); font-size: 13px; }
+.owner-show { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* The Edit button is taller than a line of text: the negative margin keeps the row the height of the others, so the address stays on the label's line. */
+.owner-show .btn { margin: -5px 0; }
+.owner-none { color: var(--ink-2); }
+.owner-edit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.owner-edit input { flex: 1 1 160px; min-width: 0; border: 1px solid var(--field-border); border-radius: 8px; padding: 6px 10px; font-size: 14px; background: var(--card); }
+.owner-edit .fine, .owner-edit .err { flex-basis: 100%; margin: 0; }
 .fine { font-size: 13px; color: var(--ink-2); max-width: 56ch; }
 .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .9s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }

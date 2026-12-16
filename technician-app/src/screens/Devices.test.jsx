@@ -128,6 +128,62 @@ describe('Devices', () => {
   });
 });
 
+describe('Owner contact', () => {
+  const ownerDd = (detail) => [...detail.querySelectorAll('dt')].find((dt) => dt.textContent === 'Owner contact').nextElementSibling;
+
+  test('it is shown, edited and saved with PATCH devices/<id>, and shown again after the save', async () => {
+    const user = userEvent.setup();
+    const fake = fakeCore({ devices: [device({ owner_contact: 'Dana 050-1234567' })] });
+    renderApp(fake);
+    await user.click(await screen.findByRole('button', { name: /Front counter/ }));
+    const detail = screen.getByRole('region', { name: 'Device details' });
+    expect(ownerDd(detail)).toHaveTextContent('Dana 050-1234567');
+    await user.click(within(detail).getByRole('button', { name: 'Edit the owner contact' }));
+    const input = within(detail).getByLabelText('Owner contact');
+    expect(input).toHaveValue('Dana 050-1234567');
+    // The hint says what an email address leads to, where it is typed.
+    expect(within(detail).getByText(/If it is one email address, Support emails it after each session that connects without asking/)).toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, '  dana@example.com ');
+    await user.click(within(detail).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(ownerDd(detail)).toHaveTextContent('dana@example.com'));
+    const saves = fake.calls.filter((c) => c.kind === 'request' && c.args[0] === 'PATCH');
+    expect(saves.map((c) => [c.args[1], c.args[2]])).toEqual([[`/api/devices/${ID('a')}`, { owner_contact: 'dana@example.com' }]]);
+    expect(within(detail).queryByLabelText('Owner contact')).not.toBeInTheDocument();
+    expect(await screen.findByText('Owner contact saved.')).toBeInTheDocument();
+  });
+
+  test('an empty contact says Not set; Cancel saves nothing; a refused save says why and keeps the form', async () => {
+    const user = userEvent.setup();
+    const fake = fakeCore();
+    fake.state.ownerError = Object.assign(new Error('owner_contact must be at most 200 characters'), { code: 'bad_request', status: 400 });
+    renderApp(fake);
+    await user.click(await screen.findByRole('button', { name: /Front counter/ }));
+    const detail = screen.getByRole('region', { name: 'Device details' });
+    expect(ownerDd(detail)).toHaveTextContent('Not set');
+    await user.click(within(detail).getByRole('button', { name: 'Edit the owner contact' }));
+    await user.type(within(detail).getByLabelText('Owner contact'), 'x@example.com');
+    await user.click(within(detail).getByRole('button', { name: 'Cancel' }));
+    expect(ownerDd(detail)).toHaveTextContent('Not set');
+    expect(fake.calls.some((c) => c.kind === 'request' && c.args[0] === 'PATCH')).toBe(false);
+    await user.click(within(detail).getByRole('button', { name: 'Edit the owner contact' }));
+    expect(within(detail).getByLabelText('Owner contact')).toHaveValue('');
+    await user.type(within(detail).getByLabelText('Owner contact'), 'x@example.com');
+    await user.click(within(detail).getByRole('button', { name: 'Save' }));
+    expect(await within(detail).findByRole('alert')).toHaveTextContent('owner_contact must be at most 200 characters');
+    expect(within(detail).getByLabelText('Owner contact')).toHaveValue('x@example.com');
+  });
+
+  test('a role without devices.manage sees the contact but no Edit', async () => {
+    const user = userEvent.setup();
+    renderApp(fakeCore({ permissions: ['devices.view', 'sessions.view'], devices: [device({ owner_contact: 'Dana' })] }));
+    await user.click(await screen.findByRole('button', { name: /Front counter/ }));
+    const detail = screen.getByRole('region', { name: 'Device details' });
+    expect(ownerDd(detail)).toHaveTextContent('Dana');
+    expect(within(detail).queryByRole('button', { name: 'Edit the owner contact' })).not.toBeInTheDocument();
+  });
+});
+
 describe('Connect', () => {
   test('a PC set to any time connects and opens its session tab', async () => {
     const user = userEvent.setup();

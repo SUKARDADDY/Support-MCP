@@ -182,6 +182,12 @@ export function fakeCore(initial = {}) {
       if (p === '/api/pairing' && method === 'POST') { if (state.pairingGate) await state.pairingGate; return { pairing: state.pairing }; }
       if (p === '/api/pairing' && method === 'GET') return state.pairingList ? state.pairingList() : { pairings: state.pairingUsed ? [] : [{ id: state.pairing.id, expires_at: state.pairing.expires_at }], next: null };
       const approve = /^\/api\/devices\/(\w+)$/.exec(p);
+      if (approve && method === 'PATCH' && body && Object.hasOwn(body, 'owner_contact')) {
+        if (state.ownerError) throw state.ownerError;
+        const d = state.devices.find((x) => x.id === approve[1]);
+        d.owner_contact = body.owner_contact;
+        return { device: structuredClone(d) };
+      }
       if (approve && method === 'PATCH') {
         if (state.approveGate) await state.approveGate;
         if (state.approveError) throw state.approveError;
