@@ -9,6 +9,10 @@ import {
 } from '../src/rules.js';
 
 const cases = JSON.parse(readFileSync(new URL('./fixtures/rules-cases.json', import.meta.url), 'utf8'));
+// The cases of fields added after the shared file was made. The Mac client reads rules-cases.json, so that file stays
+// as it is and its documents are read here with each later field at its default.
+const later = JSON.parse(readFileSync(new URL('./fixtures/rules-cases-hidden.json', import.meta.url), 'utf8'));
+const withLater = (doc) => ({ ...doc, hidden_programs: doc.hidden_programs ?? [] });
 
 test('the shared file has the cases the plan names', () => {
   assert.ok(cases.decide.length >= 60);
@@ -145,20 +149,22 @@ for (const c of cases.hours) {
   });
 }
 
-for (const c of cases.effective) {
+for (const [c, expect] of [...cases.effective.map((c) => [c, withLater(c.expect)]), ...later.effective.map((c) => [c, c.expect])]) {
   test(`effective: ${c.name}`, () => {
     const team = c.team === null ? null : parseRules(c.team);
     const customer = c.customer === null ? null : parseRules(c.customer, { override: true });
-    assert.deepEqual(effectiveRules(team, customer, { defaultTimeZone: c.default_time_zone, rev: c.rev }), c.expect);
+    assert.deepEqual(effectiveRules(team, customer, { defaultTimeZone: c.default_time_zone, rev: c.rev }), expect);
   });
 }
 
-for (const c of cases.validate) {
+// A team's document takes every later field at its default; an override keeps only the fields it sends.
+const laterNormal = (c) => (c.normalized && c.scope !== 'override' ? withLater(c.normalized) : c.normalized);
+for (const [c, normalized] of [...cases.validate.map((c) => [c, laterNormal(c)]), ...later.validate.map((c) => [c, c.normalized])]) {
   test(`validate: ${c.name}`, () => {
     const run = () => parseRules(c.doc, { override: c.scope === 'override' });
     if (c.ok) {
       const got = run();
-      if (c.normalized) assert.deepEqual(got, c.normalized);
+      if (normalized) assert.deepEqual(got, normalized);
       assert.deepEqual(parseRules(got, { override: c.scope === 'override' }), got, 'parsing a parsed document changes nothing');
     } else {
       assert.throws(run, (e) => e instanceof RulesError && e.message.includes(c.error), c.error);
