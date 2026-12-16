@@ -2482,6 +2482,10 @@ public static class AppTests {
                     Action pump = delegate { for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); } };
                     using (var screen = new Screen()) {
                         screen.Start(); var stop = new ManualResetEvent(false);
+                        // The test before ends with a key sent outside the app, which counts as the customer's input for
+                        // 3 s. Wait it out, or typing and the click below meet the pause instead of the hide rule.
+                        var idle = DateTime.UtcNow.AddSeconds(10);
+                        while (screen.PausedForMs > 0 && DateTime.UtcNow < idle) Thread.Sleep(100);
                         Win.GetWindowRect(peerWindow, out rc);
                         int ix = ScreenMath.ToImage((rc.L + rc.R) / 2 - display.X, mw, display.Width), iy = ScreenMath.ToImage((rc.T + rc.B) / 2 - display.Y, mh, display.Height);
                         Screen.Hide = new string[0];
@@ -3252,11 +3256,11 @@ public static class AppTests {
             Assert(Rules.ReadAnswer(b4, out d4, out t4, out h4, out s4) && d4.Hidden.Count == 0, "an answer with no hide list hides nothing");
             rulesOf(b4)["hidden_programs"] = new System.Collections.ArrayList(new object[] { "KeePass.exe", " Bank " });
             Assert(Rules.ReadAnswer(b4, out d4, out t4, out h4, out s4) && d4.Hidden.Count == 2 && d4.Hidden[0] == "KeePass.exe" && d4.Hidden[1] == "Bank", "the hide list comes through, trimmed");
-            var saved = Wire.Json().Deserialize<Dictionary<string, object>>(Wire.Json().Serialize(Rules.ToMap(d4)));
-            var back = Rules.Parse(saved);
-            Assert(saved.ContainsKey("hidden_programs") && back != null && back.Hidden.Count == 2 && back.Hidden[1] == "Bank", "device.json keeps the hide list");
-            saved.Remove("hidden_programs");
-            Assert(Rules.Parse(saved) != null && Rules.Parse(saved).Hidden.Count == 0, "a device.json from 1.0.0 has none, and hides nothing");
+            var saved4 = Wire.Json().Deserialize<Dictionary<string, object>>(Wire.Json().Serialize(Rules.ToMap(d4)));
+            var back = Rules.Parse(saved4);
+            Assert(saved4.ContainsKey("hidden_programs") && back != null && back.Hidden.Count == 2 && back.Hidden[1] == "Bank", "device.json keeps the hide list");
+            saved4.Remove("hidden_programs");
+            Assert(Rules.Parse(saved4) != null && Rules.Parse(saved4).Hidden.Count == 0, "a device.json from 1.0.0 has none, and hides nothing");
         }
         Assert(!reads(b => rulesOf(b)["hidden_programs"] = "KeePass") && !reads(b => rulesOf(b)["hidden_programs"] = null) && !reads(b => rulesOf(b)["hidden_programs"] = names(51, 5)) && reads(b => rulesOf(b)["hidden_programs"] = names(50, 5))
             && !reads(b => rulesOf(b)["hidden_programs"] = names(1, 101)) && reads(b => rulesOf(b)["hidden_programs"] = names(1, 100)) && !reads(b => rulesOf(b)["hidden_programs"] = new System.Collections.ArrayList(new object[] { "a\u0001b" })), "the hide list has the limits of a program list, and a bad one fails the whole answer");
