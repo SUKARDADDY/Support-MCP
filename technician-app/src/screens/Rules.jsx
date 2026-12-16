@@ -218,7 +218,8 @@ function Field({ name, title, help, note = null, customer, own, onOwn, teamText,
     <fieldset className="panel rfield" data-field={name}>
       <legend>{title}</legend>
       <p className="hint">{help}</p>
-      {note ? <p className="hint">{note}</p> : null}
+      {/* A limit the reader must not miss (hidden programs on a Mac): set apart from the help text, in the app's note box. */}
+      {note ? <p className="note off">{note}</p> : null}
       {body}
     </fieldset>
   );
