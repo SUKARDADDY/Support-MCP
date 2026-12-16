@@ -1,4 +1,5 @@
-// Mail providers for sign-in links. MAIL_PROVIDER names one entry in PROVIDERS.
+// Mail providers for sign-in links and the owner message (src/owner-mail.js).
+// MAIL_PROVIDER names one entry in PROVIDERS.
 // To add a provider, write src/mail/<name>.js exporting a function
 // (env, fetchFn) => ({ send({ to, subject, text, html }) }) | null, which
 // returns null when its settings are missing, and add one line to PROVIDERS.
