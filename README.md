@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.svg">
-  <img src="docs/hero-light.svg" width="100%" alt="Support-MCP: every customer's PC gets its own AI agent, and one technician looks after all of them. Cells of customer PCs, a bakery, a clinic, a cafe, a pharmacy and fourteen more, each with its own agent at work: a cell's edge traces round while its agent works and turns green when the fix lands. The technician sits in the middle cell. Now and then a cell turns blue and the middle lights up with it, when the team's rules hold an action for the technician to approve.">
-</picture>
+<img src="docs/banner.svg" width="100%" alt="Support-MCP. Self-hosted remote support for technicians and AI agents. A robot wearing a headset works at a laptop, and its pointer clicks a wrench on a distant computer.">
 
 [![test](https://github.com/SUKARDADDY/Support-MCP/actions/workflows/test.yml/badge.svg)](https://github.com/SUKARDADDY/Support-MCP/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/SUKARDADDY/Support-MCP?color=2F5BFF&label=release)](https://github.com/SUKARDADDY/Support-MCP/releases/latest)
