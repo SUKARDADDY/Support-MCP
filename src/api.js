@@ -29,6 +29,7 @@ import { accountStore } from './accounts.js';
 import { rulesFromEnv } from './rules-store.js';
 import { approvalService } from './approvals.js';
 import { sessionPeople } from './session-people.js';
+import { deviceData } from './device-data.js';
 
 const ROOT = '/api/v1/w';
 const PREFIX = '/api/v1/w/';
@@ -117,7 +118,9 @@ async function needSecondFactor(app, permission) {
 
 // What the technician app may reach, by collection (the segment after the
 // workspace) and method. Anything else answers 404, as if the route did not exist.
-function appAllows(collection, item, method, extra = []) {
+// A saved PC is reached as devices or devices/<id> only: the export and the erase
+// of a PC's records (devices/<id>/export, devices/<id>/erase) are the team API's.
+export function appAllows(collection, item, method, extra = []) {
   if (collection === undefined) return true; // who am I
   if (collection === 'sessions') {
     if (item === undefined || extra[0] === undefined) return false;
@@ -127,7 +130,8 @@ function appAllows(collection, item, method, extra = []) {
   }
   if (collection === 'fields') return method === 'GET' && item === undefined;
   if (collection === 'agent') return item === 'tasks'; // never settings or models
-  return ['customers', 'sites', 'devices', 'pairing', 'rules'].includes(collection);
+  if (collection === 'devices') return extra.length === 0;
+  return ['customers', 'sites', 'pairing', 'rules'].includes(collection);
 }
 
 // A save of the team's rules asks for a fresh code from the caller's own authenticator, whoever the caller
@@ -239,6 +243,31 @@ export async function handleApi(request, env, url, { accessCaller, isJsonContent
       // factor of each permission the rule asks for; an Access login is exempt, as it is for every tool.
       const caps = app ? { factor: (permission) => assertSecondFactor(env, app.caller, permission) } : {};
       return json(await sessionPeople(env).frame(slug, caller, sid, caps));
+    }
+    // What the relay holds about one saved PC (src/device-data.js), also for the id of a PC that was removed. The
+    // export takes devices.view and sessions.view, and carries the team log rows that name the PC only for a caller
+    // who holds audit.view. The erase takes data.manage, a person (never a service identity) and a fresh code from
+    // the person's own authenticator, and is refused with 409 busy, before the code is spent, while the PC has a live
+    // session or a running task. Neither is reached by the technician app (appAllows), and neither is an MCP tool.
+    if (collection === 'devices' && item !== undefined && extra.length === 1 && (extra[0] === 'export' || extra[0] === 'erase')) {
+      if (app) throw new TeamError(404, 'not_found', 'not found');
+      const id = itemId(item);
+      const data = deviceData(env, team);
+      if (extra[0] === 'export') {
+        if (method !== 'GET') return notAllowed('GET');
+        await need(team, slug, caller, ['devices.view']);
+        await need(team, slug, caller, ['sessions.view']);
+        const withAudit = (await team.authorize(slug, caller, 'audit.view')).ok;
+        return json(await data.exportPage(slug, id, { cursor: url.searchParams.get('cursor'), withAudit }));
+      }
+      if (method !== 'POST') return notAllowed('POST');
+      await need(team, slug, caller, ['data.manage'], 'first_member');
+      if (identityKind(normalizeIdentity(caller)) !== 'person') throw new TeamError(403, 'forbidden', 'a PC\'s records are erased by a person with their authenticator, not by a service token');
+      const body = await readBody(request);
+      // What cannot be erased now is refused before the person's code is spent on it.
+      await data.checkErase(slug, id);
+      await needFreshCode(env, caller, app, body.code);
+      return json(await data.erase(slug, caller, id));
     }
     if (extra.length || item === '') throw new TeamError(404, 'not_found', 'not found');
 

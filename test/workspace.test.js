@@ -9,7 +9,7 @@ import { listTools } from '../src/mcp.js';
 import { createHandler } from '../src/app.js';
 import { Session } from '../src/session.js';
 import { Registry } from '../src/registry.js';
-import { BUILTIN_ROLES, OPEN_PERMISSIONS, PERMISSIONS, normalizePermissions, permissionForTool } from '../src/permissions.js';
+import { BUILTIN_ROLES, OPEN_PERMISSIONS, PERMISSIONS, needsSecondFactor, normalizePermissions, permissionForTool } from '../src/permissions.js';
 import { GENESIS_HASH, MAX_WORKSPACES, TeamError, chainHash, teamStore } from '../src/workspace.js';
 
 const SID = 'a'.repeat(64);
@@ -64,8 +64,11 @@ test('every tool the MCP endpoint lists needs a known permission', () => {
 });
 
 test('the built-in roles and permission keys are as specified', () => {
-  assert.deepEqual(PERMISSIONS, ['members.manage', 'roles.manage', 'audit.view', 'devices.view', 'devices.manage', 'fields.manage', 'sessions.create', 'sessions.view', 'sessions.control', 'sessions.end', 'sessions.unattended', 'rules.manage']);
+  assert.deepEqual(PERMISSIONS, ['members.manage', 'roles.manage', 'audit.view', 'devices.view', 'devices.manage', 'fields.manage', 'sessions.create', 'sessions.view', 'sessions.control', 'sessions.end', 'sessions.unattended', 'rules.manage', 'data.manage']);
   assert.deepEqual(BUILTIN_ROLES.admin.permissions, PERMISSIONS);
+  // Exporting and erasing a PC's records: admins only by default, and it needs the second factor.
+  assert.ok(!BUILTIN_ROLES.technician.permissions.includes('data.manage') && !BUILTIN_ROLES.viewer.permissions.includes('data.manage'));
+  assert.ok(needsSecondFactor('data.manage'));
   assert.deepEqual(BUILTIN_ROLES.technician.permissions, ['devices.view', 'devices.manage', 'sessions.create', 'sessions.view', 'sessions.control', 'sessions.end']);
   assert.deepEqual(BUILTIN_ROLES.viewer.permissions, ['audit.view', 'devices.view', 'sessions.view']);
   assert.ok(!PERMISSIONS.some((p) => /system/.test(p)), 'there is no separate SYSTEM permission');
