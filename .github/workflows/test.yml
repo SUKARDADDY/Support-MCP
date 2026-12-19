@@ -400,29 +400,34 @@ jobs:
       # cargo's registry and git caches become junctions into it, so every path the later steps
       # use stays the same. Only CARGO_HOME's registry and git folders move: its bin folder holds
       # the rustup proxies on PATH. With no such volume the step does nothing and the build is cold.
+      # A machine whose pool gives each job its own copy of a prepared cache sets CI_RUST_TARGET
+      # instead. Only the target folder is linked there, because actions/checkout's clean deletes a
+      # target folder inside the checkout. That pool already points CARGO_HOME at the job's copy.
       - name: Use the local Rust build cache
         shell: pwsh
         run: |
-          $vol = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
-          if ($vol -and $vol.FileSystemLabel -eq 'ci-cache') {
-            function Use-Junction([string]$Link, [string]$Target) {
-              New-Item -ItemType Directory -Force -Path $Target | Out-Null
-              New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Link) | Out-Null
-              $item = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
-              if ($item) {
-                # Deleting a junction removes the link only. A real folder is removed with its contents.
-                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() }
-                else { Remove-Item -LiteralPath $Link -Recurse -Force }
-              }
-              New-Item -ItemType Junction -Path $Link -Target $Target | Out-Null
-              "$Link -> $Target"
+          function Use-Junction([string]$Link, [string]$Target) {
+            New-Item -ItemType Directory -Force -Path $Target | Out-Null
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Link) | Out-Null
+            $item = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
+            if ($item) {
+              # Deleting a junction removes the link only. A real folder is removed with its contents.
+              if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $item.Delete() }
+              else { Remove-Item -LiteralPath $Link -Recurse -Force }
             }
+            New-Item -ItemType Junction -Path $Link -Target $Target | Out-Null
+            "$Link -> $Target"
+          }
+          $vol = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+          if ($env:CI_RUST_TARGET) {
+            Use-Junction (Join-Path $PWD 'technician-app/src-tauri/target') $env:CI_RUST_TARGET
+          } elseif ($vol -and $vol.FileSystemLabel -eq 'ci-cache') {
             $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
             Use-Junction (Join-Path $PWD 'technician-app/src-tauri/target') 'D:\support-mcp\target'
             Use-Junction (Join-Path $cargoHome 'registry') 'D:\cargo\registry'
             Use-Junction (Join-Path $cargoHome 'git') 'D:\cargo\git'
           } else {
-            'No ci-cache volume on D:, so the Rust build starts cold.'
+            'No CI_RUST_TARGET and no ci-cache volume on D:, so the Rust build starts cold.'
           }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
