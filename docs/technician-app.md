@@ -336,3 +336,6 @@ release. The key goes in on stdin and is never written to disk, as for the PC ap
   walks the pages, then attaches to the app's WebView2 through a debug port (opened by the
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` variable, which the app inherits; the runner is a standard user) and checks that the device list shows the
   seeded PC, that a pairing code appears, and that a PC asking to join reaches the notification list.
+  Its ports are fixed (relay 8787, debug port 9222), so a runner machine that runs several jobs at
+  once sets `CI_E2E_LOCK_FILE` to a lock file path, and `scripts/ci-e2e-lock.ps1` lets one job at a
+  time install and run the end-to-end build. Without the variable nothing is locked.

@@ -501,6 +501,13 @@ jobs:
       - name: Install Playwright's Chromium
         working-directory: technician-app
         run: npx playwright install chromium
+      # The end-to-end run uses fixed ports (relay 8787, WebView2 debug port 9222) and a per-user install, so on a
+      # machine that runs several jobs at once only one job may install and run it at a time. That machine sets
+      # CI_E2E_LOCK_FILE in the runner's environment. Without it these two steps print a line and do nothing.
+      - name: Wait for the machine's end-to-end lock
+        id: e2e_lock
+        shell: pwsh
+        run: ./scripts/ci-e2e-lock.ps1 -Acquire -TimeoutMinutes 30
       - name: Install the end-to-end app silently
         id: install
         shell: pwsh
@@ -528,6 +535,10 @@ jobs:
           E2E_OUT: ${{ github.workspace }}/e2e-out
           WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: --remote-debugging-port=9222
         run: npm run e2e
+      - name: Release the machine's end-to-end lock
+        if: always() && steps.e2e_lock.outcome != 'skipped'
+        shell: pwsh
+        run: ./scripts/ci-e2e-lock.ps1 -Release
       - name: Upload what the end-to-end run saw
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
