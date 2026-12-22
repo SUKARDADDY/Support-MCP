@@ -81,7 +81,7 @@ export async function listPairings(core, account) {
 
 // Approves a waiting PC with the six digits its owner reads out.
 export const approveDevice = (core, account, id, confirm) => core.request(account, 'PATCH', `/api/devices/${id}`, { approve: { confirm } });
-// The relay trims it and keeps at most 200 characters. An empty one clears it.
+// The relay trims it and refuses more than 200 characters. An empty one clears it.
 export const saveOwnerContact = (core, account, id, contact) => core.request(account, 'PATCH', `/api/devices/${id}`, { owner_contact: String(contact ?? '').trim() });
 
 export async function connectDevice(core, account, deviceId, { takeOver = false } = {}) {

@@ -174,6 +174,28 @@ describe('Owner contact', () => {
     expect(within(detail).getByLabelText('Owner contact')).toHaveValue('x@example.com');
   });
 
+  test('with the keyboard: Edit puts the focus in the box, Escape drops the change, and the focus goes back to Edit', async () => {
+    const user = userEvent.setup();
+    const fake = fakeCore({ devices: [device({ owner_contact: 'Dana' })] });
+    renderApp(fake);
+    await user.click(await screen.findByRole('button', { name: /Front counter/ }));
+    const detail = screen.getByRole('region', { name: 'Device details' });
+    const edit = () => within(detail).getByRole('button', { name: 'Edit the owner contact' });
+    expect(edit()).not.toHaveFocus();
+    edit().focus();
+    await user.keyboard('{Enter}');
+    expect(within(detail).getByLabelText('Owner contact')).toHaveFocus();
+    await user.keyboard('x{Escape}');
+    expect(ownerDd(detail)).toHaveTextContent('Dana');
+    expect(edit()).toHaveFocus();
+    expect(fake.calls.some((c) => c.kind === 'request' && c.args[0] === 'PATCH')).toBe(false);
+    await user.keyboard('{Enter}');
+    await user.clear(within(detail).getByLabelText('Owner contact'));
+    await user.keyboard('dana@example.com{Enter}');
+    await waitFor(() => expect(ownerDd(detail)).toHaveTextContent('dana@example.com'));
+    expect(edit()).toHaveFocus();
+  });
+
   test('a role without devices.manage sees the contact but no Edit', async () => {
     const user = userEvent.setup();
     renderApp(fakeCore({ permissions: ['devices.view', 'sessions.view'], devices: [device({ owner_contact: 'Dana' })] }));

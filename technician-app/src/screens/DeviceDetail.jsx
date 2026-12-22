@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { approveDevice, messageOf, saveOwnerContact } from '../api.js';
 import { Icon, Thread } from '../components/Icon.jsx';
 import { useApp } from '../context.jsx';
@@ -142,7 +142,22 @@ function OwnerContact({ device }) {
   const [value, setValue] = useState(device.ownerContact);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const inputRef = useRef(null);
+  const editRef = useRef(null);
+  const errorRef = useRef(null);
+  const wasEditing = useRef(false);
   const manage = can('devices.manage');
+
+  // The keyboard goes into the box when it opens, and back to Edit when it closes.
+  useEffect(() => {
+    if (editing) inputRef.current?.focus();
+    else if (wasEditing.current) editRef.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  // The box sits low on the page, so in a short window the reason a save failed can be out of sight.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
 
   function start() {
     setValue(device.ownerContact);
@@ -172,18 +187,18 @@ function OwnerContact({ device }) {
       <dt>{t('facts.owner_contact')}</dt>
       <dd>
         {editing ? (
-          <form className="owner-edit" onSubmit={submit}>
+          <form className="owner-edit" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); setEditing(false); } }}>
             <label className="sr" htmlFor="owner-contact">{t('facts.owner_contact')}</label>
-            <input id="owner-contact" type="text" autoComplete="off" maxLength={200} value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="owner-contact-hint" />
+            <input ref={inputRef} id="owner-contact" type="text" autoComplete="off" maxLength={200} value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="owner-contact-hint" />
             <button type="submit" className="btn btn-pri btn-sm" disabled={busy}>{t('owner.save')}</button>
             <button type="button" className="btn btn-sec btn-sm" onClick={() => setEditing(false)} disabled={busy}>{t('common.cancel')}</button>
             <p className="fine" id="owner-contact-hint">{t('owner.hint')}</p>
-            {error ? <p className="err" role="alert">{error}</p> : null}
+            {error ? <p ref={errorRef} className="err" role="alert">{error}</p> : null}
           </form>
         ) : (
           <span className="owner-show">
             <span className={device.ownerContact ? undefined : 'owner-none'}>{device.ownerContact || t('owner.not_set')}</span>
-            {manage ? <button type="button" className="btn btn-sec btn-sm" onClick={start} aria-label={t('owner.edit_label')}>{t('owner.edit')}</button> : null}
+            {manage ? <button ref={editRef} type="button" className="btn btn-sec btn-sm" onClick={start} aria-label={t('owner.edit_label')}>{t('owner.edit')}</button> : null}
           </span>
         )}
       </dd>
