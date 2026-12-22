@@ -119,13 +119,15 @@ export class Registry {
   // ---- keeping and erasing ---------------------------------------------------
   // POST /purge. { before, limit } (the hourly cleanup, src/purge.js) picks the rows not updated since `before`,
   // whatever their state, oldest first: each Session judges itself, and one that is live or too young pushes its
-  // state, which moves its row to the back. { device_id, limit } (the erase of one PC, src/device-data.js) picks
+  // state, which moves its row back (a young one to the time it ended, so it is taken when its keep time is over). { device_id, limit } (the erase of one PC, src/device-data.js) picks
   // the rows whose label ends with "(<device_id>)", the label a saved PC's session gets (src/device-sessions.js);
   // the Session then checks its own stored PC id, so a one-off session with a label that names the PC is kept.
   // For each row it calls that Session's /purge and deletes the row when the Session answers purged (a tombstone
   // does, every time) or unknown. A Session that cannot be reached keeps its row for the next run. Answers
-  // { purged, left, kept }: rows deleted, whether more rows matched than this call took, and rows the Sessions
-  // refused (live, young, another PC's). At most PURGE_LIMIT_MAX rows a call, one Session call each.
+  // { purged, left, kept, waiting }: rows deleted, whether more rows matched than this call took, rows the Sessions
+  // refused (live, young, another PC's), and rows that still hold records this call was for: a Session that could not
+  // be asked, or one that is live or too young. An erase is not over while any wait. At most PURGE_LIMIT_MAX rows a
+  // call, one Session call each.
   async purge(b) {
     const limit = Number.isInteger(b?.limit) ? Math.max(1, Math.min(PURGE_LIMIT_MAX, b.limit)) : PURGE_LIMIT_MAX;
     let rows;
@@ -143,23 +145,28 @@ export class Registry {
     if (WORKSPACE.test(String(b.workspace ?? ''))) body.workspace = b.workspace;
     let purged = 0;
     let kept = 0;
+    let waiting = 0;
     for (const row of rows.slice(0, limit)) {
       // A row that names no Session object can never be read or cleared: it goes.
       let gone = !SESSION_ID.test(String(row.sid));
+      let other = false;
       if (!gone) {
         try {
           const r = await this.env.SESSION.get(this.env.SESSION.idFromString(row.sid)).fetch('https://do/purge', { method: 'POST', body: JSON.stringify(body) });
           const out = r.ok ? await r.json() : null;
           gone = out?.purged === true || out?.reason === 'unknown';
+          other = out?.reason === 'other_device';
+          // Its push just made the row new. It is due by when the session ended, not by when it was asked.
+          if (out?.reason === 'young' && Number.isFinite(out.ended_at)) this.sql.exec('UPDATE sessions SET updated_at = ? WHERE code = ?', out.ended_at, row.code);
           if (!gone && out) kept++;
         } catch (_) { /* this row waits for the next run */ }
       }
       if (gone) {
         this.sql.exec('DELETE FROM sessions WHERE code = ?', row.code);
         purged++;
-      }
+      } else if (!other) waiting++;
     }
-    return Response.json({ purged, left: rows.length > limit, kept });
+    return Response.json({ purged, left: rows.length > limit, kept, waiting });
   }
 
   // ---- the doorbell ----------------------------------------------------------

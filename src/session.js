@@ -1808,7 +1808,8 @@ export class Session {
   // again (/create answers 409), and every other route reads it as an ended session with no log rows. It answers
   // purged: true to every later /purge, whatever the body, so a list row that survived is cleared next time.
   // A session that is live or too young pushes its state to the Registry, which gives its row a fresh
-  // updated_at, so the cleanup's oldest-first pick moves past it.
+  // updated_at, so the cleanup's oldest-first pick moves past it. One that is too young also answers its
+  // ended_at, which the Registry then sorts the row by, so it is picked again as soon as its keep time is over.
   async doPurge(request) {
     let b = {};
     try { b = await request.json(); } catch (_) { /* an empty body is a bad request below */ }
@@ -1830,7 +1831,7 @@ export class Session {
     const endedAt = s.get('ended_at') ?? s.get('expires_at') ?? s.get('created_at') ?? 0;
     if (before !== null && !(endedAt < before)) {
       await this.pushRegistry();
-      return Response.json({ ok: false, reason: 'young' });
+      return Response.json({ ok: false, reason: 'young', ended_at: endedAt });
     }
     const workspace = s.get('workspace') ?? DEFAULT_WORKSPACE;
     await this.ctx.storage.deleteAll();

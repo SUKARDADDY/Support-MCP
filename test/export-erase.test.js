@@ -73,6 +73,14 @@ async function endedTask(w, pc) {
   return a;
 }
 
+// Makes the objects of one binding that `match` picks fail, by a throw or an HTTP status. Returns the way back.
+function breakObjects(w, binding, match, bad) {
+  const ns = w.env[binding];
+  const real = ns.get;
+  ns.get = (id) => (match(id) ? { fetch: async () => { if (bad === 'throw') throw new Error('object is overloaded'); return new Response('{}', { status: bad }); } } : real(id));
+  return () => { ns.get = real; };
+}
+
 // A PC with an ended task (and the session it opened), a session of its own with 600 extra log rows, and a forged one.
 async function pcWithRecords(t, opts) {
   const w = await agentWorld(t, opts);
@@ -162,7 +170,38 @@ test('a page makes at most 20 calls to session and task objects: tasks first, th
   assert.equal(pages[0].sessions.length, 0);
   assert.equal(pages.flatMap((p) => p.tasks).length, EXPORT_OBJECT_CALLS + 4, 'every task once');
   assert.equal(new Set(pages.flatMap((p) => p.tasks).map((x) => x.id)).size, EXPORT_OBJECT_CALLS + 4);
-  assert.equal(pages[1].escalations.length, 0, 'queue items come with the first page only');
+  assert.equal(pages[1].escalations.length, 0, 'the queue items are not repeated');
+});
+
+test('export returns every queue item, 1,000 a page, each once and before the tasks', async (t) => {
+  const { w, pc } = await pcWithRecords(t);
+  const insert = w.db.sqlite.prepare("INSERT INTO escalations(workspace, id, kind, device_id, summary, opened_by, opened_at) VALUES ('default', ?, 'technician', ?, 'x', ?, ?)");
+  const letters = 'abcdefghijklmnopqrstuvwxyz234567';
+  // Many share one opened_at, so the page break falls inside a run of equal times.
+  for (let i = 0; i < 2001; i++) insert.run(`${'q'.repeat(17)}${letters[i >> 10]}${letters[(i >> 5) & 31]}${letters[i & 31]}`, pc.id, BOSS, 1000 + Math.floor(i / 700));
+  const pages = await exportAll(w, BOSS, pc.id);
+  assert.deepEqual(pages.slice(0, 3).map((p) => p.escalations.length), [1000, 1000, 1]);
+  assert.deepEqual(pages.slice(0, 3).map((p) => p.tasks.length), [0, 0, 1], 'the tasks start once the items are done');
+  assert.equal(new Set(pages.flatMap((p) => p.escalations).map((x) => x.id)).size, 2001);
+});
+
+test('a task, a session list or a session that cannot be read makes the page 503, never a page without it; the same call works once it is back', async (t) => {
+  const { w, pc, task } = await pcWithRecords(t);
+  const url = `/devices/${pc.id}/export`;
+  for (const [name, bad] of [['AGENT_TASK', 'throw'], ['AGENT_TASK', 500], ['REGISTRY', 'throw'], ['REGISTRY', 500], ['SESSION', 'throw'], ['SESSION', 500]]) {
+    const back = breakObjects(w, name, () => true, bad);
+    const r = await w.api(BOSS, 'GET', url);
+    back();
+    assert.deepEqual([r.status, r.body.error?.code], [503, 'unavailable'], `${name} ${bad}`);
+  }
+  const pages = await exportAll(w, BOSS, pc.id);
+  assert.equal(pages[0].tasks[0].instructions, 'The printer stopped printing.');
+  // A task whose object is gone (404) is no error: its row is all that is left.
+  const back = breakObjects(w, 'AGENT_TASK', () => true, 404);
+  const gone = await w.api(BOSS, 'GET', url);
+  back();
+  assert.equal(gone.status, 200);
+  assert.deepEqual([gone.body.tasks[0].id, gone.body.tasks[0].instructions, gone.body.tasks[0].steps], [task.id, null, []]);
 });
 
 test('erase needs data.manage, a person and a fresh code; the technician, a lead and a viewer are refused', async (t) => {
@@ -267,6 +306,26 @@ test('erase works for a removed PC\'s id, and takes 25 sessions a call, saying w
   assert.deepEqual(second.body, { erased: { sessions: 2, tasks: 0, escalations: 0 }, more: false });
   assert.ok(sids.every((sid) => w.sessionFor(sid).ctx.values.get('purged_at') !== undefined));
   assert.equal((await w.kinds()).filter((k) => k === 'device_data_erased').length, 2);
+});
+
+test('an erase says more while a session or a task could not be reached, and the next call takes it', async (t) => {
+  for (const bad of ['throw', 500]) {
+    const { w, pc, own, fake } = await pcWithRecords(t);
+    const back = breakObjects(w, 'SESSION', (id) => id.toString() === own, bad);
+    const first = await w.api(BOSS, 'POST', `/devices/${pc.id}/erase`, { code: await fresh(w) });
+    back();
+    assert.deepEqual(first.body, { erased: { sessions: 1, tasks: 1, escalations: 0 }, more: true }, 'the forged session alone would not say more');
+    assert.ok(w.sessionFor(own).ctx.logs.length > 0, 'its log is still there');
+    const second = await w.api(BOSS, 'POST', `/devices/${pc.id}/erase`, { code: await fresh(w) });
+    assert.deepEqual(second.body, { erased: { sessions: 1, tasks: 0, escalations: 0 }, more: false });
+    assert.notEqual(w.sessionFor(own).ctx.values.get('purged_at'), undefined);
+    assert.equal(w.sessionFor(fake).ctx.values.get('purged_at'), undefined);
+  }
+  const { w, pc } = await pcWithRecords(t);
+  const back = breakObjects(w, 'AGENT_TASK', () => true, 'throw');
+  const r = await w.api(BOSS, 'POST', `/devices/${pc.id}/erase`, { code: await fresh(w) });
+  back();
+  assert.deepEqual(r.body, { erased: { sessions: 2, tasks: 0, escalations: 0 }, more: true });
 });
 
 test('the technician app\'s sign-in gets 404 on export and on erase, even for an admin', { skip }, async (t) => {
