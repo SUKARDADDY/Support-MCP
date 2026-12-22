@@ -1568,7 +1568,8 @@ What holds:
   characters, none by default. A customer's override replaces the team's list whole, so a customer
   can hide other programs or none. Names compare as protected programs do: trimmed, lower case,
   without trailing dots and spaces and without `.exe`, against the name of the process that owns
-  the window. Saving the list is a rules save: `rules.manage`, a person and a fresh code.
+  the window. A path would match nothing, so a save with one is refused. Saving the list is a
+  rules save: `rules.manage`, a person and a fresh code.
 - **Blacked out on the PC, before anything is sent.** The Windows app 1.1.0 lists the top-level
   windows in z-order before and after each capture. A window is hidden when its own process, or
   the process of any of its child windows, is in the list (a Store app draws in a child window of

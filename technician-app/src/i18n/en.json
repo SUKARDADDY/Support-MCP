@@ -589,6 +589,7 @@
  "rules.err_folder": "{path} is not a full path. Write it like C:\\Customer Data on Windows or /Users/ariel/Customer Data on a Mac.",
  "rules.err_folder_posix": "{path} is not a valid Mac folder. Write it like /Users/ariel/Customer Data, with no . or .. parts.",
  "rules.err_folder_root": "{path} is a whole drive or disk. Protect a folder on it, like C:\\Customer Data or /Users/ariel/Customer Data.",
+ "rules.err_hidden_path": "{name} is not a program's file name, so it would hide nothing. Write only the file name, like KeePass.exe.",
  "rules.err_duplicate": "That is in the list already.",
  "rules.pc_title": "Rules on this PC",
  "rules.pc_failed": "Could not load the rules for this PC.",

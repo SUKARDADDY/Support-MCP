@@ -4,7 +4,7 @@ import { useApp } from '../context.jsx';
 import { formatDateTime } from '../format.js';
 import { useLoad } from '../hooks.js';
 import { t } from '../i18n/index.js';
-import { ACTIONS, DAYS, FOLDER_MAX, HOUR_VALUES, LIST_MAX, PROGRAM_MAX, VALUES, changedFields, docToSave, effective, folderProblem, hoursSummary, problemWith, teamDoc, timeZones } from '../rules.js';
+import { ACTIONS, DAYS, FOLDER_MAX, HOUR_VALUES, LIST_MAX, PROGRAM_MAX, VALUES, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, problemWith, teamDoc, timeZones } from '../rules.js';
 import { CodeDialog } from './CodeDialog.jsx';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -138,11 +138,11 @@ export function Rules() {
         </Field>
 
         <Field name="protected_folders" title={t('rules.folders_title')} help={t('rules.folders_help')} customer={isCustomer} own={own('protected_folders')} onOwn={sameAsTeam} teamText={team.protected_folders.join(', ') || t('rules.none')}>
-          <ListEditor key={scope} name="folders" items={draft.protected_folders ?? []} max={FOLDER_MAX} placeholder={t('rules.folders_placeholder')} folders onChange={(l) => set('protected_folders', l)} />
+          <ListEditor key={scope} name="folders" items={draft.protected_folders ?? []} max={FOLDER_MAX} placeholder={t('rules.folders_placeholder')} folders check={folderProblem} onChange={(l) => set('protected_folders', l)} />
         </Field>
 
         <Field name="hidden_programs" title={t('rules.hidden_title')} help={t('rules.hidden_help')} note={t('rules.hidden_not_mac')} customer={isCustomer} own={own('hidden_programs')} onOwn={sameAsTeam} teamText={team.hidden_programs.join(', ') || t('rules.none')}>
-          <ListEditor key={scope} name="hidden" items={draft.hidden_programs ?? []} max={PROGRAM_MAX} placeholder={t('rules.hidden_placeholder')} addLabel={t('rules.hidden_add')} onChange={(l) => set('hidden_programs', l)} />
+          <ListEditor key={scope} name="hidden" items={draft.hidden_programs ?? []} max={PROGRAM_MAX} placeholder={t('rules.hidden_placeholder')} addLabel={t('rules.hidden_add')} check={hiddenProblem} onChange={(l) => set('hidden_programs', l)} />
         </Field>
       </fieldset>
 
@@ -270,7 +270,7 @@ function HoursEditor({ hours, onChange }) {
 }
 
 // A list of names or folders: each can be removed, and one is added at a time. The relay checks the lists again on a save.
-function ListEditor({ name, items, max, placeholder, folders = false, addLabel = null, onChange }) {
+function ListEditor({ name, items, max, placeholder, folders = false, addLabel = null, check = null, onChange }) {
   const id = useId();
   const [text, setText] = useState('');
   const [error, setError] = useState(null);
@@ -280,7 +280,7 @@ function ListEditor({ name, items, max, placeholder, folders = false, addLabel =
     if (!v) return;
     if (items.length >= LIST_MAX) { setError(t('rules.err_list_long', { max: LIST_MAX })); return; }
     if (v.length > max) { setError(t('rules.err_item_long', { max })); return; }
-    const problem = folders ? folderProblem(v) : null;
+    const problem = check?.(v);
     if (problem) { setError(t(problem.key, problem.vars)); return; }
     if (items.some((x) => x.toLowerCase() === v.toLowerCase())) { setError(t('rules.err_duplicate')); return; }
     setError(null);

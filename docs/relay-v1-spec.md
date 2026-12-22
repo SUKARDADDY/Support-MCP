@@ -1860,7 +1860,8 @@ characters, and de-duplicated ignoring case. A team's document is whole: a field
 default. An hour rule needs `hours`, else 400. Defaults, for a team with no row and for the PC before its
 first answer: `restart`, `shutdown`, `install` and `uninstall` are `approve`, `close_program` is
 `allow`, no hours, no protected or hidden entries, `time_zone` `null`. `hidden_programs` (1.1.0) names the programs a
-saved Windows PC blacks out in every picture and refuses to the screen tools ([Hidden programs](#hidden-programs)). It is
+saved Windows PC blacks out in every picture and refuses to the screen tools ([Hidden programs](#hidden-programs)). An
+entry is a file name such as `KeePass.exe`: a path or a bare `.exe` matches no process, so it is 400. The field is
 last in the field order, and a Windows app 1.0.0 or a Mac ignores it.
 
 A customer's override has the same fields, all optional. A field it sets replaces the team's (a list

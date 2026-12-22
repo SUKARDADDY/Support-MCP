@@ -228,7 +228,8 @@ On a saved Windows PC on 1.1.0, the app blacks out the windows of the listed pro
 every picture before the picture leaves the PC. A window in front of a hidden one stays
 visible when it is solid. The screen tools refuse to click on a hidden window, type into it,
 or read it with `ui_tree` and `ui_act`. When the PC cannot list its windows, it sends no
-picture. Name a program by its file name, such as `KeePass.exe`, as for protected programs.
+picture. Name a program by its file name, such as `KeePass.exe`. A path is refused, because it
+would hide nothing.
 A customer's list replaces the team's whole, so a customer can hide other programs or none.
 
 ```sh

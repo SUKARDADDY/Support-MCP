@@ -318,6 +318,39 @@
       "error": "hidden_programs entries must not contain control characters"
     },
     {
+      "name": "hidden: a Windows path would match no process",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "C:\\Tools\\KeePass.exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be a program's file name such as KeePass.exe, not a path"
+    },
+    {
+      "name": "hidden: a path with / too",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "Tools/KeePass.exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be a program's file name such as KeePass.exe, not a path"
+    },
+    {
+      "name": "hidden: a bare .exe names nothing",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          ".exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be a program's file name such as KeePass.exe, not a path"
+    },
+    {
       "name": "hidden: entries must be text",
       "scope": "team",
       "doc": {

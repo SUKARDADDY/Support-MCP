@@ -33,6 +33,11 @@ export function folderProblem(folder) {
   if (isDriveRoot(text)) return { key: 'rules.err_folder_root', vars: { path: folder } };
   return null;
 }
+// The same for one hidden program. The PC matches the file name of the running program, so a path would hide nothing.
+export function hiddenProblem(name) {
+  const text = String(name).trim();
+  return /[\\/]/.test(text) || !text.replace(/[. ]+$/, '').replace(/\.exe$/i, '') ? { key: 'rules.err_hidden_path', vars: { name } } : null;
+}
 export const FIELDS = ['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs'];
 // The lists of a document, each of at most LIST_MAX entries.
 const LISTS = ['protected_programs', 'protected_folders', 'hidden_programs'];

@@ -175,6 +175,12 @@ function parseList(v, field, { max, check }) {
   return out;
 }
 
+// A hidden program is matched by its process's file name, so a path (or a bare ".exe") would match nothing: the
+// team would think the program is hidden while its window is sent.
+function checkHidden(text) {
+  if (/[\\/]/.test(text) || !programKey(text)) throw bad('hidden_programs entries must be a program\'s file name such as KeePass.exe, not a path');
+}
+
 const FOLDER_RE = /^[A-Za-z]:[\\/]/;
 // An absolute POSIX path (a Mac's): one leading /, not the // of a network path.
 const isPosixPath = (text) => /^\/(?!\/)/.test(text);
@@ -223,8 +229,10 @@ export function parseRules(input, { override = false } = {}) {
     } else if (ACTIONS.includes(field)) {
       if (!ACTION_VALUES.includes(v)) throw bad(`${field} must be ${ACTION_VALUES.join(', ')}`);
       out[field] = v;
-    } else if (field === 'protected_programs' || field === 'hidden_programs') {
+    } else if (field === 'protected_programs') {
       out[field] = parseList(v, field, { max: PROGRAM_MAX, check: () => {} });
+    } else if (field === 'hidden_programs') {
+      out[field] = parseList(v, field, { max: PROGRAM_MAX, check: checkHidden });
     } else {
       out[field] = parseList(v, field, { max: FOLDER_MAX, check: checkFolder });
     }

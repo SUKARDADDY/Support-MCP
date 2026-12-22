@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ACTIONS, DEFAULT_DOC, FIELDS, changedFields, docToSave, effective, folderProblem, hoursSummary, problemWith, teamDoc, timeZones } from './rules.js';
+import { ACTIONS, DEFAULT_DOC, FIELDS, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, problemWith, teamDoc, timeZones } from './rules.js';
 
 const HOURS = { mon: ['08:00', '18:00'], tue: ['08:00', '18:00'], wed: ['08:00', '18:00'], fri: ['08:00', '13:00'] };
 
@@ -36,6 +36,11 @@ describe('the rules the screens work with', () => {
     const ok = { ...DEFAULT_DOC };
     expect(problemWith({ ...ok, hidden_programs: Array.from({ length: 50 }, (_, i) => `p${i}`) }, ok)).toBeNull();
     expect(problemWith({ ...ok, hidden_programs: Array.from({ length: 51 }, (_, i) => `p${i}`) }, ok)).toMatchObject({ key: 'rules.err_list_long' });
+  });
+
+  test('a hidden program is a file name: a path or a bare .exe would hide nothing', () => {
+    for (const ok of ['KeePass.exe', 'keepass', ' My App.exe ', 'a.b.exe']) expect(hiddenProblem(ok)).toBeNull();
+    for (const bad of ['C:\\Tools\\Bank.exe', 'Tools/Bank.exe', 'Bank.exe\\', '.exe', '...', '.EXE. ']) expect(hiddenProblem(bad)).toMatchObject({ key: 'rules.err_hidden_path' });
   });
 
   test('a team\'s save leaves out an empty hidden list, which an older relay would refuse; a customer\'s keeps it', () => {

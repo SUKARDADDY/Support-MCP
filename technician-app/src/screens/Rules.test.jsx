@@ -488,6 +488,10 @@ describe('hidden programs', () => {
     await user.type(screen.getByLabelText('Add a hidden program'), 'KeePass.exe{Enter}');
     await user.type(screen.getByLabelText('Add a hidden program'), 'keepass.EXE{Enter}');
     expect(within(field).getByRole('alert')).toBeInTheDocument();
+    // A path matches no running program, so it is refused, not saved as if it hid something.
+    await user.clear(screen.getByLabelText('Add a hidden program'));
+    await user.type(screen.getByLabelText('Add a hidden program'), 'C:\\Tools\\Bank.exe{Enter}');
+    expect(within(field).getByRole('alert')).toHaveTextContent("C:\\Tools\\Bank.exe is not a program's file name, so it would hide nothing.");
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await enterCode(user, 'Save the rules', GOOD_CODE, 'Save');
     await screen.findByText('Rules saved.');
