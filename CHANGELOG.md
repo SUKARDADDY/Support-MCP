@@ -13,7 +13,8 @@ version, which the Windows app and the technician app share, tagged `v<version>`
 
 Privacy: the relay deletes what it holds about a session, an AI task or a closed queue item `KEEP_DAYS` after it ended,
 a team can export or erase one PC's records, a PC's owner gets an email after a session that connected without asking,
-and a team can hide programs from the AI's view of a Windows PC. No migration. The Mac app keeps its own line and is
+a team can hide programs from the AI's view of a Windows PC, and a team can keep pictures of its saved PCs' sessions,
+which is off by default. No migration. The Mac app keeps its own line and is
 not changed: `[Mac 1.1.0]` below is a different release.
 
 ### Added
@@ -41,17 +42,30 @@ not changed: `[Mac 1.1.0]` below is a different release.
   read them with `ui_tree` and `ui_act`. A screen frame to such an app carries `rules_tag`, so the PC catches up with a
   changed list before it acts. The technician app's Rules screen has a **Hidden programs** list, marked "Not applied on
   Macs".
+- Kept pictures, off by default. The rules gain `keep_pictures_days`, a whole number of days up to `KEEP_DAYS`, which a
+  customer's override can change or switch off. While it is on, a saved-PC session keeps some of its screenshots in its
+  own storage: at most one every 10 seconds and 60,000,000 base64 characters a session, never a zoom, and nothing for 60
+  seconds after `type_secret`. Each picture is deleted on its own date. The rules' answers carry the longest number as
+  `keep_pictures_max`, and the technician app's Rules screen has a **Keep pictures** panel.
+- `GET /api/v1/w/<slug>/sessions/<sid>/pictures` and `.../pictures/<n>` read them, also after the session ended. They need
+  the new permission `pictures.view` (admins only by default, with an authenticator) and a person. The team log gets
+  `session_pictures_viewed` before anything is shown, at most once an hour for each viewer and session. A PC's export
+  lists its sessions' pictures without their bytes, an erase deletes them, and the owner message says that pictures were
+  kept and for how long.
 
 ### Changed
 
 - While a team hides programs, or its rules cannot be read, a saved Windows PC below 1.1.0 is refused every screen tool
   with the new code `cannot_hide` until it updates itself. Commands and files still work. A Mac keeps its screen tools
   with nothing hidden, and its session log gets one `hide_not_applied` row.
-- The new rules field changes every PC's rules tag at the deploy. A PC catches up at its next guarded command, screen
+- The new rules fields change every PC's rules tag at the deploy. A PC catches up at its next guarded command, screen
   action or check-in, as after any change of the rules.
 - A picture held for the people watching a session is dropped at the next screen action after the rules change.
 - The technician app's token gets 404 on any devices path deeper than `devices/<id>`, so it cannot reach export or erase.
-- A team's save of rules from the technician app leaves out an empty hidden list, so a relay before 1.1.0 still takes it.
+- A team's save of rules from the technician app leaves out an empty hidden list and kept pictures that are off, so a relay
+  before 1.1.0 still takes it.
+- The relay no longer promises that it never stores a screenshot. It stores no screenshot unless a team switches on kept
+  pictures for its saved PCs, and the docs say so in each place that spoke of it.
 
 ### Security
 
@@ -62,6 +76,14 @@ not changed: `[Mac 1.1.0]` below is a different release.
   corners and resize borders. The windows are listed before and after each capture, and a list that cannot be read
   sends no picture.
 - The export and the erase are reached through the team API only, and the erase needs a fresh authenticator code.
+- Limits of kept pictures, as the security model says first. Nothing on the PC tells the person there, so a team should
+  tell its customers itself. A Mac hides nothing, so its pictures show everything and are kept only while no program is
+  hidden. A Windows PC below 1.1.0 and a one-off link session keep none. Switching it off does not delete, a program
+  hidden later still shows in earlier pictures, and a picture more than 60 seconds after a typed secret can still show
+  the field it went into.
+- Kept pictures are read through the team API only, never by a service token, the technician app's sign-in or an MCP tool.
+- Kept pictures take space. Cloudflare's free plan holds 5 GB across all objects and a full account fails every write, so
+  move to Workers Paid before a busy team switches them on.
 
 ## [Mac 1.1.0] - 2026-11-27
 

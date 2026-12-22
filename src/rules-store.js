@@ -19,6 +19,7 @@ import { TeamError, normalizeIdentity } from './workspace.js';
 import {
   DEFAULT_RULES, RulesError, effectiveFromRows, hourRuleProblem, parseRules, parseStored, resolveTimeZone,
 } from './rules.js';
+import { keepPicturesMax as keepPicturesMaxOf } from './purge.js';
 
 // The most overrides one listing returns. A team holds up to 10,000 customers, and few override anything.
 const LIST_MAX = 1000;
@@ -32,8 +33,9 @@ const stale = () => new TeamError(409, 'stale', 'the rules changed since you rea
 const bad = (message) => new TeamError(400, 'bad_request', message);
 
 // deps: the team store (src/workspace.js), whose guarded change this builds on.
-// opts.defaultTimeZone is DEFAULT_TIME_ZONE.
-export function rulesStore(db, team, { defaultTimeZone = '' } = {}) {
+// opts.defaultTimeZone is DEFAULT_TIME_ZONE. opts.keepPicturesMax is the most days pictures may be kept (KEEP_DAYS),
+// null for no limit.
+export function rulesStore(db, team, { defaultTimeZone = '', keepPicturesMax = null } = {}) {
   const { mutate, actorContext, actorHas, actorUnchanged, and } = team;
   const q = (sql, ...params) => db.prepare(sql).bind(...params);
   const zone = resolveTimeZone(null, defaultTimeZone);
@@ -52,13 +54,16 @@ export function rulesStore(db, team, { defaultTimeZone = '' } = {}) {
     updated_by: row?.updated_by ?? null,
   });
 
-  // The team's rules and every customer's override. default_time_zone is the zone a null time_zone resolves to.
+  // The team's rules and every customer's override. default_time_zone is the zone a null time_zone resolves to, and
+  // keep_pictures_max the most days a save may set for keep_pictures_days (null: no limit). A document is shown as it
+  // was saved, so after KEEP_DAYS was lowered it can hold more; the rules in force never do.
   async function listAll(slug) {
     const rows = (await q("SELECT customer_id, doc, rev, updated_at, updated_by FROM rules WHERE workspace = ? AND customer_id <> '' AND doc <> ? ORDER BY customer_id LIMIT ?", slug, REMOVED, LIST_MAX).all()).results;
     return {
       rules: view(await readRow(slug, ''), false),
       overrides: rows.map((r) => ({ customer_id: r.customer_id, ...view(r, true) })),
       default_time_zone: zone,
+      keep_pictures_max: keepPicturesMax,
     };
   }
 
@@ -66,11 +71,14 @@ export function rulesStore(db, team, { defaultTimeZone = '' } = {}) {
   async function readCustomer(slug, customerId) {
     if (!(await customerExists(slug, customerId))) throw new TeamError(404, 'not_found', 'no such customer');
     const [teamRow, row] = await Promise.all([readRow(slug, ''), readRow(slug, customerId)]);
-    return { customer_id: customerId, ...view(live(row), true), effective: effectiveFromRows(teamRow, row, { defaultTimeZone }) };
+    return {
+      customer_id: customerId, ...view(live(row), true),
+      effective: effectiveFromRows(teamRow, row, { defaultTimeZone, keepPicturesMax }), keep_pictures_max: keepPicturesMax,
+    };
   }
 
   // Read the state a save is judged against, and refuse what cannot be saved: a document that does not
-  // pass, a stale rev, a customer that does not exist. Both the route (before it spends the person's
+  // pass, more days of pictures than the deployment keeps records, a stale rev, a customer that does not exist. Both the route (before it spends the person's
   // code) and the guarded change (on each attempt) call it. Returns what the change needs: cur is the row
   // that holds the document now (null for none or a removed override), last the stored row's rev.
   async function check(slug, customerId, input, rev) {
@@ -81,6 +89,9 @@ export function rulesStore(db, team, { defaultTimeZone = '' } = {}) {
     } catch (e) {
       if (e instanceof RulesError) throw bad(e.message);
       throw e;
+    }
+    if (keepPicturesMax !== null && doc.keep_pictures_days > keepPicturesMax) {
+      throw bad(`keep_pictures_days must be at most ${keepPicturesMax}, the days this relay keeps records (KEEP_DAYS)`);
     }
     if (override && !(await customerExists(slug, customerId))) throw new TeamError(404, 'not_found', 'no such customer');
     const [teamRow, row] = await Promise.all([readRow(slug, ''), override ? readRow(slug, customerId) : null]);
@@ -179,4 +190,4 @@ export function rulesStore(db, team, { defaultTimeZone = '' } = {}) {
   return { listAll, readCustomer, check, save, checkRemove, removeOverride, customerDevices };
 }
 
-export const rulesFromEnv = (env, team) => rulesStore(env.DB, team, { defaultTimeZone: env.DEFAULT_TIME_ZONE });
+export const rulesFromEnv = (env, team) => rulesStore(env.DB, team, { defaultTimeZone: env.DEFAULT_TIME_ZONE, keepPicturesMax: keepPicturesMaxOf(env) });

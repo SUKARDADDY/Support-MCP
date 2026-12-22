@@ -42,8 +42,17 @@
 // this object's storage, stop changing when the session ends, and stay there with the log
 // until the cleanup (src/purge.js, KEEP_DAYS after the end) or an erase of the PC
 // (src/device-data.js) deletes them through /purge, which leaves only a tombstone. The last
-// full screenshot is held in memory only (this.frame), never in storage, replaced by no zoom,
+// full screenshot, for the people watching, is held in memory only (this.frame), replaced by no zoom,
 // and dropped when the session ends or the object is evicted.
+//
+// The relay stores no screenshot unless a team switches on kept pictures for its saved PCs (the rules'
+// keep_pictures_days). Then a saved-PC session that attached while the setting was on keeps some of its full
+// screenshots, exactly as the PC sent them, in one table of its own storage (`shots`, keepPicture): at most one every
+// 10 seconds and 60,000,000 base64 characters a session, never a zoom, nothing for 60 seconds after a type_secret, and
+// only from a client that hides what the rules hide, or a Mac while they hide nothing. Each picture has its own time
+// to be deleted, which the alarm keeps after the session ended. They are read through /pictures (src/api.js). Their
+// bytes go nowhere else: not into the log, /status, /watch, /export, the Registry, D1 or KV. A one-off link session
+// keeps none.
 //
 // On a saved PC, the team's rules (src/rules.js) are enforced here before a command is queued. For each
 // guarded command (restart_pc, shutdown_pc, install_program, uninstall_program, close_program, put_file,
@@ -71,6 +80,7 @@
 import { registryName } from './registry.js';
 import { identityKind, normalizeIdentity, teamFromEnv } from './workspace.js';
 import { ID_RE, MIN_SESSION_VERSION, devicesFromEnv } from './devices.js';
+import { DAY_MS } from './purge.js';
 import { notifyStore } from './notify.js';
 import { accountStore } from './accounts.js';
 import { assertPersonActive, assertSecondFactor } from './oauth.js';
@@ -80,7 +90,7 @@ import { compareVersions, validVersion } from './release.js';
 import {
   REFUSALS, decide, installArgsProblem, installArgsProblemMac, installerProblem, installerProblemMac, isAppProgramId, isAppleProgramId, localAbsolutePath, powerDelay,
 } from './rules.js';
-import { OPERATOR_END_REASONS } from './device-sessions.js';
+import { OPERATOR_END_REASONS, PICTURES_PAGE_MAX } from './device-sessions.js';
 import { VERSION_PATTERN } from './version.js';
 import { mailerFromEnv } from './mail/index.js';
 import { sendOwnerMail } from './owner-mail.js';
@@ -138,6 +148,14 @@ const NO_SCREEN_CONSENT = 'the customer has not approved screen control for this
 // character takes about 31 ms. The relay waits 35 ms for each.
 const TYPE_MS_PER_CHAR = 35;
 const FULL_ONLY = ['block_input', 'send_sas'];
+// Kept pictures (keep_pictures_days).
+export const PICTURE_GAP_MS = 10 * 1000; // at most one kept picture this often
+export const PICTURE_CHARS_MAX = 60_000_000; // base64 characters of kept pictures in one session
+export const SECRET_QUIET_MS = 60 * 1000; // nothing is kept this long after a type_secret: the field it went into may still show it
+const ALARM_AHEAD_MAX_MS = 3650 * DAY_MS; // the runtime refuses an alarm after the year 2189; one set early finds nothing due and is set again
+const VIEW_LOG_MS = 60 * 60 * 1000; // the team log names a viewer of a session's pictures at most this often
+const VIEWERS_MAX = 20; // viewers a session remembers for that
+const PICTURE_COLUMNS = 'n, ts, delete_at, actor, action, mime, w, h'; // what a list shows of a picture, never its bytes
 const DEFAULT_WORKSPACE = 'default';
 const WORKSPACE_RE = /^[a-z0-9-]{1,40}$/;
 // The most log rows one /export answer carries.
@@ -179,12 +197,18 @@ export class Session {
     this.driver = undefined; // who drives (undefined: not read yet, null: nobody; a one-off session may have none)
     this.device = false; // a saved-PC session (read with the driver)
     this.people = undefined; // participants, offer, accepting, handed_over: read once, then kept here and in storage
-    this.frame = null; // the last full screenshot { rev, at, mime, data, tag }, in memory only: never in storage
+    this.frame = null; // the last full screenshot { rev, at, mime, data, tag }, for the people watching: in memory only
     this.frameRev = 0;
     this.over = false; // the session ended: no picture is kept after that
     this.approval = undefined; // the waiting approval { rec, resolve, timer } (undefined: not read yet, null: none); memory only, see loadDriver
     this.programs = { byId: new Map(), byPid: new Map(), at: 0 }; // names from the last list_programs result: for the rules' name checks and the approval summary
     this.stopCheckedAt = 0; // when a poll last read whether the workspace is stopped
+    this.shots = undefined; // whether the table of kept pictures exists (undefined: not looked yet)
+    this.keeping = false; // a picture is being kept right now, so another one that arrives meanwhile is skipped
+    this.secretAt = 0; // when a type_secret last ran, beside the stored secret_at
+    this.retryAt = null; // when runCleanup last set its retry for
+    this.cleaning = null; // the cleanup in progress, if any
+    this.viewing = new Map(); // viewer -> the team log row being written for them
     this.sql.exec(`CREATE TABLE IF NOT EXISTS log(ts INTEGER, kind TEXT, detail TEXT)`);
   }
 
@@ -352,6 +376,7 @@ export class Session {
       if (p === '/handover') return await this.doHandover(request);
       if (p === '/approvals') return await this.doApprovals(request);
       if (p === '/frame') return await this.doFrame(url);
+      if (p === '/pictures' && request.method === 'GET') return await this.doPictures(url);
       if (p === '/purge' && request.method === 'POST') return await this.doPurge(request);
       if (p === '/export' && request.method === 'POST') return await this.doExport(request);
     } catch (e) {
@@ -568,7 +593,7 @@ export class Session {
       'paused_until', 'input_blocked_until', 'device_id', 'driver', 'waiting_expires_at',
     ]);
     const rows = tail
-      ? this.sql.exec(`SELECT ts,kind,detail FROM log ORDER BY ts DESC LIMIT ?`, tail).toArray().reverse()
+      ? this.sql.exec(`SELECT ts,kind,detail FROM log ORDER BY ts DESC, rowid DESC LIMIT ?`, tail).toArray().reverse()
       : [];
     const attached = s.get('transport') === 'https-poll'
       ? s.get('state') === 'attached' && Date.now() - (s.get('http_seen_at') || 0) < HTTP_SEEN_MS
@@ -645,6 +670,8 @@ export class Session {
       const name = b.op === 'control' ? 'request_full_control' : SCREEN_ACTIONS.includes(b.action?.name) ? b.action.name : 'screen';
       screenRead = await this.screenRules(caps, name, who);
       if (screenRead.response) return screenRead.response;
+      // Noted before the action goes out, so nothing that happens to this object meanwhile can forget it.
+      if (name === 'type_secret') await this.noteSecret();
     }
     if (ruled) {
       const version = await this.get('version', null);
@@ -771,10 +798,14 @@ export class Session {
     }
     const result = await this.awaitResult(id, target, isHttp ? tag : this.socketTag(ws), frame, waitMs,
       b.op === 'control' ? { control_request: true } : {});
+    if (this.device && action?.name === 'type_secret') await this.noteSecret();
     if (b.op === 'control' || b.op === 'screen') {
       const out = await this.finishScreen(result, action, who);
       this.holdFrame(action, out, screenRead?.read ?? null);
-      return Response.json(out);
+      // The answer is made before a picture is kept, so nothing that goes wrong with keeping can change it.
+      const answer = Response.json(out);
+      await this.keepPicture(action, out, { rules: screenRead?.rules ?? null, caps, who });
+      return answer;
     }
     if (b.op === 'programs' && b.action === 'list' && result.ok) this.rememberPrograms(result);
     return Response.json(result);
@@ -1159,18 +1190,20 @@ export class Session {
   }
 
   // The hide list's answer to a screen-lane action on a saved PC, read once from the database before the lane is
-  // taken. name is the action, for the log. Returns { response } to refuse, or { read, tag }: read is the rules' tag (null when they could not be
-  // read), and tag is set only for a client that hides, so no other client gets the field. A held picture taken
+  // taken. name is the action, for the log. Returns { response } to refuse, or { read, tag, rules }: read is the rules' tag (null when they could not be
+  // read), tag is set only for a client that hides, so no other client gets the field, and rules is the document that
+  // was read (null when it could not be), which decides whether the picture is kept. A held picture taken
   // under another tag is dropped here, so a watcher never keeps a picture that shows a program hidden since.
   async screenRules(caps, name, who) {
-    let rules = null;
+    let found = null;
     try {
-      rules = await devicesFromEnv(this.env).rulesFor(await this.get('workspace', DEFAULT_WORKSPACE), await this.get('device_id', null));
+      found = await devicesFromEnv(this.env).rulesFor(await this.get('workspace', DEFAULT_WORKSPACE), await this.get('device_id', null));
     } catch (_) { /* unreadable: handled below */ }
-    const read = rules?.tag ?? null;
+    const read = found?.tag ?? null;
+    const rules = found?.rules ?? null;
     if (this.frame && this.frame.tag !== read) this.frame = null;
-    if (caps.includes('redact')) return { read, tag: read };
-    if (rules && rules.rules.hidden_programs.length === 0) return { read, tag: null };
+    if (caps.includes('redact')) return { read, tag: read, rules };
+    if (rules && rules.hidden_programs.length === 0) return { read, tag: null, rules };
     // Nothing on this client can hide, and the list is not empty or not known.
     if (String((await this.get('agent', '')) ?? '').startsWith('macos-')) {
       // A Mac keeps its screen tools, with nothing hidden. The flag is stored before the row, so the row is written
@@ -1179,23 +1212,208 @@ export class Session {
         await this.setMany({ hide_not_applied: true });
         this.logRow('hide_not_applied', 'the team\'s rules hide programs, and a Mac does not hide them: its pictures show every program');
       }
-      return { read, tag: null };
+      return { read, tag: null, rules };
     }
     this.logRow('rules', `refused ${name}: cannot_hide`, who);
     return { response: codedRefusal('cannot_hide', EXTRA_REFUSALS.cannot_hide) };
   }
 
-  // Keep the picture a screen action returned, for the people watching, if it is a full screenshot: a
-  // zoom is a piece of the screen and never replaces it, and nothing is kept for type_secret, whose
-  // picture may show what was typed. Memory only: this is never written to storage, and nothing is
-  // kept once the session has ended. rev only ever grows, also across a restart of this object, so a
-  // reader that has a picture can tell a new one by its rev. tag is the rules' tag the action was
+  // Whether a screen action returned a full screenshot this session may hold: a zoom is a piece of the
+  // screen, the picture of a type_secret may show what was typed, and an ended session holds nothing.
+  fullPicture(action, result) {
+    if (!action || this.over || !result?.ok || typeof result.image_b64 !== 'string') return false;
+    return action.name !== 'zoom' && action.name !== 'type_secret';
+  }
+
+  // Hold the picture a screen action returned, for the people watching, if it is a full screenshot. Memory
+  // only: this one is never written to storage (keepPicture may keep its own copy when the team's rules say
+  // so), and nothing is held once the session has ended. rev only ever grows, also across a restart of this
+  // object, so a reader that has a picture can tell a new one by its rev. tag is the rules' tag the action was
   // decided under (null on a one-off session, or when the rules could not be read).
   holdFrame(action, result, tag = null) {
-    if (!action || this.over || !result?.ok || typeof result.image_b64 !== 'string') return;
-    if (action.name === 'zoom' || action.name === 'type_secret') return;
+    if (!this.fullPicture(action, result)) return;
     this.frameRev = Math.max(this.frameRev + 1, Date.now());
     this.frame = { rev: this.frameRev, at: Date.now(), mime: result.mime, data: result.image_b64, tag };
+  }
+
+  // ---- kept pictures ---------------------------------------------------------------------
+  // At a saved PC's first attach: the days the rules in force give then. A session keeps pictures only when they were
+  // on at that moment, and never for longer than they said, so switching the setting on reaches the sessions that start
+  // after it. A failed read counts as off, and nothing here can fail the attach.
+  async pinKeepDays() {
+    let days = 0;
+    try {
+      days = (await devicesFromEnv(this.env).rulesFor(await this.get('workspace', DEFAULT_WORKSPACE), await this.get('device_id', null)))?.rules.keep_pictures_days ?? 0;
+    } catch (_) { /* off */ }
+    // The read awaits D1: an ended session, or the tombstone of a purged one, gets nothing written.
+    if (this.over) return;
+    try {
+      await this.setMany({ keep_days: days });
+    } catch (_) { /* none stored counts as off */ }
+  }
+
+  // A type_secret is about to run, or has just returned: no picture is kept for SECRET_QUIET_MS. Kept in memory
+  // too, for a store that fails, and stored only in a session that can keep pictures at all.
+  async noteSecret() {
+    this.secretAt = Date.now();
+    try {
+      if ((await this.get('keep_days', 0)) >= 1) await this.setMany({ secret_at: this.secretAt });
+    } catch (_) { /* the one in memory holds */ }
+  }
+
+  // Whether this session has the table of kept pictures. It is made with the first picture, so a session that keeps
+  // none never has it, and a purge takes it away.
+  hasShots() {
+    this.shots ??= this.sql.exec(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, 'shots').toArray().length > 0;
+    return this.shots;
+  }
+
+  // Keep the picture a screen action returned, when the team's rules say so. rules is the document the action was
+  // decided under (null when it could not be read), caps what the client reported. The base64 text goes in exactly
+  // as the PC sent it, as a bound value: it is never decoded or hashed, since the free plan gives a request 10 ms of
+  // CPU. It is stored only from a client that blacks the hidden programs out itself (redact), or from a Mac, which hides
+  // nothing, while the rules hide nothing. Its delete time is fixed here, from the fewer of the days at the attach
+  // and the days now. The caller has already built the action's answer, and nothing here throws: a full storage, or
+  // any other failure, costs the picture and never the action.
+  async keepPicture(action, result, { rules, caps, who }) {
+    if (!this.device || !rules || !(rules.keep_pictures_days >= 1) || this.keeping || !this.fullPicture(action, result)) return;
+    this.keeping = true;
+    try {
+      const s = await this.ctx.storage.get(['keep_days', 'agent', 'secret_at', 'kept_last_at', 'kept_chars', 'kept_days_max', 'pictures_noted']);
+      const days = Math.min(s.get('keep_days') ?? 0, rules.keep_pictures_days);
+      if (!(days >= 1) || this.over) return;
+      const mac = String(s.get('agent') ?? '').startsWith('macos-');
+      if (!caps.includes('redact') && !(mac && rules.hidden_programs.length === 0)) return;
+      const now = Date.now();
+      if (now - Math.max(s.get('secret_at') ?? 0, this.secretAt) < SECRET_QUIET_MS) return;
+      if (now - (s.get('kept_last_at') ?? 0) < PICTURE_GAP_MS) return;
+      // The session log says once each that pictures are kept, that the size limit stopped them, and that one failed.
+      const noted = s.get('pictures_noted') ?? [];
+      const chars = (s.get('kept_chars') ?? 0) + result.image_b64.length;
+      if (chars > PICTURE_CHARS_MAX) {
+        await this.notePictures(noted, 'full');
+        return;
+      }
+      try {
+        // No await between the row and its counters, so they are written together. The counters are what the limits
+        // read, never a sum over the table.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS shots(n INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, delete_at INTEGER, actor TEXT, action TEXT, mime TEXT, w INTEGER, h INTEGER, data TEXT)`);
+        this.shots = true;
+        this.sql.exec(`INSERT INTO shots(ts, delete_at, actor, action, mime, w, h, data) VALUES(?,?,?,?,?,?,?,?)`,
+          now, now + days * DAY_MS, who ?? null, action.name, result.mime ?? null, result.width ?? null, result.height ?? null, result.image_b64);
+        try {
+          await this.setMany({ kept_last_at: now, kept_chars: chars, kept_days_max: Math.max(s.get('kept_days_max') ?? 0, days) });
+        } catch (e) {
+          // A picture the counters do not know would escape the limits and the owner mail.
+          this.sql.exec(`DELETE FROM shots WHERE n = (SELECT MAX(n) FROM shots)`);
+          throw e;
+        }
+      } catch (_) {
+        await this.notePictures(noted, 'not kept');
+        return;
+      }
+      await this.notePictures(noted, 'kept', `kept for ${days} ${days === 1 ? 'day' : 'days'}`);
+    } catch (_) {
+      // The action has its answer, and a log row that cannot be written either is no reason to fail it.
+    } finally {
+      this.keeping = false;
+    }
+  }
+
+  // One `pictures` row in the session log, at most once a session for each `what`. The mark is stored before the row,
+  // so a row is never written twice.
+  async notePictures(noted, what, detail = what) {
+    if (noted.includes(what)) return;
+    await this.setMany({ pictures_noted: [...noted, what] });
+    this.logRow('pictures', detail);
+  }
+
+  // When the next kept picture is due, or null when none is left. One that is due already and could not be deleted is
+  // tried again after CLEANUP_RETRY_MS, never at once and for ever. One due in more than 10 years (KEEP_DAYS 0 sets no
+  // limit) is looked at again then.
+  nextPictureAt() {
+    if (!this.hasShots()) return null;
+    const at = this.sql.exec(`SELECT MIN(delete_at) AS at FROM shots`).toArray()[0]?.at ?? null;
+    if (at === null) return null;
+    const now = Date.now();
+    return at > now ? Math.min(at, now + ALARM_AHEAD_MAX_MS) : now + CLEANUP_RETRY_MS;
+  }
+
+  // The alarm of an ended session serves two things: the next kept picture to delete, and the retry of a cleanup that
+  // is still pending. It is set to the earlier one. A retry that runCleanup set keeps its time: it is never moved later.
+  async armEnded() {
+    const at = [];
+    const picture = this.nextPictureAt();
+    if (picture !== null) at.push(picture);
+    if (await this.get('cleanup_pending', false)) at.push(this.retryAt ?? Date.now() + CLEANUP_RETRY_MS);
+    if (at.length) await this.ctx.storage.setAlarm(Math.min(...at));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  // Internal GET /pictures, from the team API (src/api.js), which has checked the permission and the person:
+  // ?viewer=&after=&limit= is a page of the list, ?viewer=&n= one picture with its bytes. It asks only that the session
+  // exists in this workspace: a kept picture is read from a live and from an ended session, until it is due or the
+  // session is purged. One that is due and not deleted yet is gone for every reader. The team log is told before
+  // anything is shown, and when it cannot be, nothing is.
+  async doPictures(url) {
+    const gone = (error) => Response.json({ ok: false, code: 'not_found', error }, { status: 404 });
+    const noSession = () => gone('no such session');
+    const missing = async () => (await this.get('state')) === undefined || (await this.get('purged_at', null)) !== null;
+    if ((await missing()) || (await this.otherWorkspace(url.searchParams.get('workspace')))) return noSession();
+    const viewer = sameIdentity(url.searchParams.get('viewer'));
+    if (!viewer) return Response.json({ ok: false, code: 'bad_request', error: 'viewer is required' }, { status: 400 });
+    const n = url.searchParams.has('n') ? Number(url.searchParams.get('n')) : null;
+    const after = Number(url.searchParams.get('after')) || 0;
+    const limit = Math.min(PICTURES_PAGE_MAX, Math.max(1, Number(url.searchParams.get('limit')) || PICTURES_PAGE_MAX));
+    const read = () => (n === null ? this.pictureRows(after, limit + 1)
+      : this.hasShots() ? this.sql.exec(`SELECT ${PICTURE_COLUMNS}, data FROM shots WHERE n = ? AND delete_at > ?`, n, Date.now()).toArray() : []);
+    // An empty list shows nobody's screen, so it is no view.
+    if (read().length) {
+      try {
+        await this.noteViewer(viewer);
+      } catch (_) {
+        return Response.json({ ok: false, code: 'unavailable', error: 'the team log could not be written, so nothing is shown; try again' }, { status: 503 });
+      }
+      // Writing the row awaits D1: the session may have been purged meanwhile.
+      if (await missing()) return noSession();
+    }
+    const rows = read();
+    if (n !== null) return rows.length ? Response.json(rows[0]) : gone('no such picture: it was deleted, or never kept');
+    const page = rows.slice(0, limit);
+    return Response.json({ pictures: page, next: rows.length > limit ? page.at(-1).n : null });
+  }
+
+  // The list fields of the kept pictures after the one numbered `after`, oldest first, without those that are due.
+  // limit -1 is all of them.
+  pictureRows(after, limit) {
+    if (!this.hasShots()) return [];
+    return this.sql.exec(`SELECT ${PICTURE_COLUMNS} FROM shots WHERE n > ? AND delete_at > ? ORDER BY n LIMIT ?`, after, Date.now(), limit).toArray();
+  }
+
+  // The team log's session_pictures_viewed row, at most once in VIEW_LOG_MS for each viewer. Calls that arrive together
+  // share one row. Throws when the row could not be written.
+  noteViewer(viewer) {
+    let running = this.viewing.get(viewer);
+    if (!running) {
+      running = this.logViewer(viewer).finally(() => this.viewing.delete(viewer));
+      this.viewing.set(viewer, running);
+    }
+    return running;
+  }
+
+  async logViewer(viewer) {
+    const s = await this.ctx.storage.get(['pictures_viewed', 'workspace', 'sid']);
+    const now = Date.now();
+    if (now - (s.get('pictures_viewed')?.[viewer] ?? -Infinity) < VIEW_LOG_MS) return;
+    await devicesFromEnv(this.env).picturesViewed(s.get('workspace') ?? DEFAULT_WORKSPACE, viewer, s.get('sid'));
+    // Stored only after the row went in, and read again first: another viewer's row may have gone in meanwhile. A purge
+    // that landed meanwhile keeps its tombstone as it is.
+    const after = await this.ctx.storage.get(['pictures_viewed', 'purged_at']);
+    if (after.get('purged_at')) return;
+    const recent = Object.entries({ ...after.get('pictures_viewed'), [viewer]: now }).filter(([, at]) => now - at < VIEW_LOG_MS);
+    try {
+      await this.setMany({ pictures_viewed: Object.fromEntries(recent.sort((a, b) => a[1] - b[1]).slice(-VIEWERS_MAX)) });
+    } catch (_) { /* the row is written; the next look writes another */ }
   }
 
   // Last touches on a screen or control result, before the operator sees it.
@@ -1699,6 +1917,7 @@ export class Session {
       this.logRow('attached', `${firstAttach ? '' : 'reattach '}http${generation} elevated=${elevated ?? 'unknown'}`);
       this.logRow('hello', `${machine ?? '?'}\\${user ?? '?'} ps=${ps ?? '?'} agent=${agent ?? '?'} version=${version ?? '?'} control=${control ?? '?'} caps=${caps.join(',')}`);
       await this.ctx.storage.setAlarm(expiresAt);
+      if (deviceId && firstAttach) await this.pinKeepDays();
       await this.pushRegistry();
       // The PC's pointer carried the latest possible end; now the exact one is known.
       if (deviceId && firstAttach) await this.pinPointerEnd(deviceId, expiresAt);
@@ -1850,7 +2069,7 @@ export class Session {
   // session decides for itself. It deletes only once it has ended and its cleanup (the PC's pointer and the
   // team log row) is done, and, with before, only when it ended before then. With device_id it also needs its
   // own stored PC id to be that one, so a one-off session whose label names a PC is never erased with it.
-  // It deletes everything it holds (the log table, every stored key, the alarm) with deleteAll(), which on a
+  // It deletes everything it holds (the log table, the kept pictures, every stored key, the alarm) with deleteAll(), which on a
   // SQLite-backed object with this compatibility date takes all three, so a table added later goes too. What is
   // left is a tombstone: { state: 'ended', purged_at, workspace }. The tombstone keeps the name from being made
   // again (/create answers 409), and every other route reads it as an ended session with no log rows. It answers
@@ -1889,6 +2108,9 @@ export class Session {
     // What this object still holds in memory goes too.
     this.over = true;
     this.frame = null;
+    this.shots = undefined; // the table went too
+    this.secretAt = 0;
+    this.retryAt = null;
     this.driver = null;
     this.device = false;
     this.gen = 0;
@@ -1902,7 +2124,8 @@ export class Session {
   // session's record and up to EXPORT_ROWS log rows after the row numbered `after`, with next (the row to go
   // on from, or null). It answers only when its own stored PC id is device_id: a one-off session whose label
   // names the PC answers other_device and is left out. A tombstone answers purged, and a session that was never
-  // made, or is another workspace's, answers unknown. Nothing changes.
+  // made, or is another workspace's, answers unknown. Nothing changes. The pictures the session kept are listed on
+  // the first page only, by the fields a list shows and never with their bytes.
   async doExport(request) {
     let b = {};
     try { b = await request.json(); } catch (_) { /* treated as no PC below */ }
@@ -1935,6 +2158,7 @@ export class Session {
           actors: Object.entries(s.get('actors') ?? {}).map(([actor, ts]) => ({ actor, ts })),
         },
         log: page.map((r) => ({ ts: r.ts, kind: r.kind, detail: r.detail })),
+        ...(after === 0 ? { pictures: this.pictureRows(0, -1) } : {}),
       },
       next: rows.length > EXPORT_ROWS ? page.at(-1).id : null,
     });
@@ -1989,7 +2213,7 @@ export class Session {
   }
 
   async markEnded(reason, actor = null, { quiet = false } = {}) {
-    // Nothing is kept of the screen once the session is over, and nothing waits for an approval.
+    // The picture held for the people watching goes once the session is over, and nothing waits for an approval.
     this.over = true;
     this.frame = null;
     if (this.approval) this.finishApproval(this.approval.rec.id, { ended: true });
@@ -2003,15 +2227,26 @@ export class Session {
       ...(device && !quiet ? { cleanup_pending: true, cleanup_reason: reason, cleanup_actor: actor } : {}),
     });
     this.logRow('ended', reason, actor);
-    await this.ctx.storage.deleteAlarm();
+    // Kept pictures outlive the session until their own times, so its alarm must too. With none it has nothing to wake
+    // for, apart from a cleanup that has to be tried again.
+    const pictures = device !== null && this.hasShots();
+    if (pictures) await this.armEnded();
+    else await this.ctx.storage.deleteAlarm();
     await this.pushRegistry();
     if (device && !quiet) await this.runCleanup();
+    if (pictures) await this.armEnded();
   }
 
   // A saved-PC session that ended writes device_session_ended and clears the PC's
   // pointer (devices.session), in one change. If the database is unreachable the
-  // alarm tries again until it works, so a PC is never left looking busy.
-  async runCleanup() {
+  // alarm tries again until it works, so a PC is never left looking busy. One run at a time: the alarm of a kept picture
+  // may fire while the end's own run is still waiting for the database, and two would write the log row twice.
+  runCleanup() {
+    this.cleaning ??= this.cleanUp().finally(() => { this.cleaning = null; });
+    return this.cleaning;
+  }
+
+  async cleanUp() {
     const s = await this.ctx.storage.get(['device_id', 'device_name', 'sid', 'workspace', 'cleanup_reason', 'cleanup_actor', 'driver', 'opened_by_task']);
     try {
       const deviceId = s.get('device_id');
@@ -2022,7 +2257,8 @@ export class Session {
       });
       await this.setMany({ cleanup_pending: false });
     } catch (_) {
-      await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY_MS);
+      this.retryAt = Date.now() + CLEANUP_RETRY_MS;
+      await this.ctx.storage.setAlarm(this.retryAt);
       return;
     }
     await this.tellOwner();
@@ -2035,7 +2271,7 @@ export class Session {
   // The session log row says what happened (sent, capped or failed), never the address.
   async tellOwner() {
     try {
-      const s = await this.ctx.storage.get(['attached_first_at', 'owner_told', 'device_id', 'sid', 'workspace', 'created_at', 'ended_at']);
+      const s = await this.ctx.storage.get(['attached_first_at', 'owner_told', 'device_id', 'sid', 'workspace', 'created_at', 'ended_at', 'kept_days_max']);
       if (!s.get('attached_first_at') || s.get('owner_told')) return;
       await this.setMany({ owner_told: true });
       let outcome;
@@ -2043,7 +2279,9 @@ export class Session {
         const facts = await devicesFromEnv(this.env).ownerMailFacts(s.get('workspace') ?? DEFAULT_WORKSPACE, {
           deviceId: s.get('device_id'), sid: s.get('sid'), createdAt: s.get('created_at') ?? s.get('attached_first_at'),
         });
-        outcome = await sendOwnerMail({ facts, mailer: mailerFromEnv(this.env), startedAt: s.get('attached_first_at'), endedAt: s.get('ended_at') ?? Date.now() });
+        outcome = await sendOwnerMail({
+          facts, mailer: mailerFromEnv(this.env), startedAt: s.get('attached_first_at'), endedAt: s.get('ended_at') ?? Date.now(), picturesDays: s.get('kept_days_max') ?? null,
+        });
       } catch (_) {
         outcome = 'failed';
       }
@@ -2130,10 +2368,18 @@ export class Session {
   async alarm() {
     await this.loadTtlOverride();
     const state = await this.get('state');
-    // An ended saved-PC session whose pointer is not cleared yet tries again.
-    if (state === 'ended' && (await this.get('cleanup_pending', false))) await this.runCleanup();
+    // An ended saved-PC session: its pointer first, when that is not cleared yet, then the kept pictures that are due.
+    if (state === 'ended') {
+      if (await this.get('cleanup_pending', false)) await this.runCleanup();
+      if ((await this.get('device_id', null)) === null) return;
+      try {
+        if (this.hasShots()) this.sql.exec(`DELETE FROM shots WHERE delete_at <= ?`, Date.now());
+      } catch (_) { /* armEnded sets another try */ }
+      await this.armEnded();
+      return;
+    }
     const dl = await this.deadlineFor(state);
-    if (dl === null) return; // ended (or never created): nothing to do
+    if (dl === null) return; // never created: nothing to do
     if (Date.now() >= dl) {
       await this.expire(await this.expiryReason(state));
       return;

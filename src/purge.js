@@ -33,6 +33,10 @@ export function keepDays(env) {
   return /^\d{1,6}$/.test(v) ? Number(v) : KEEP_DAYS_DEFAULT;
 }
 
+// The most days a team may keep pictures (keep_pictures_days, src/rules.js): KEEP_DAYS, or null for no limit when
+// KEEP_DAYS keeps everything.
+export const keepPicturesMax = (env) => keepDays(env) || null;
+
 // The list started at `turn` places along, wrapping round.
 const rotated = (list, turn) => (list.length ? [...list.slice(turn % list.length), ...list.slice(0, turn % list.length)] : list);
 

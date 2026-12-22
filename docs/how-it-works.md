@@ -183,6 +183,7 @@ flowchart LR
 | `GET`, `POST /app/w/<slug>/api/sessions/<sid>/approvals[/<approval id>]` | the app's bearer token; `sessions.unattended`, a person, and a fresh authenticator code to approve | the action waiting for approval on a session, and the answer to it. Not on the Access routes |
 | `POST /api/v1/deployment/ring-updates` | Cloudflare Access, an email in `DEPLOYMENT_ADMINS` | rings connected PCs that are due the release this relay serves, right after a deploy |
 | `GET /api/v1/w/<slug>/sessions/<sid>/frame`, `GET /app/w/<slug>/api/sessions/<sid>/frame` | Cloudflare Access, or the app's bearer token; `sessions.control` and the access rule for watching | the last full screenshot of a live session, for its driver and for a person who joined it. Held in memory only |
+| `GET /api/v1/w/<slug>/sessions/<sid>/pictures[/<n>]` | Cloudflare Access; `pictures.view` and a person, never a service token | the screenshots a saved PC's session kept, listed or one at a time, also after it ended. None unless the team switched on [kept pictures](saved-pcs.md#kept-pictures). The app's address answers 404 |
 | `GET /app/w/<slug>/teams`, `GET /app/w/<slug>/notifications`, `GET` and `PATCH /app/w/<slug>/notifications/settings` | the app's bearer token, a member | the person's teams, their notification feed (held open up to 25 seconds for a new item), and which of the eight switchable events they hear of and which PCs they watch |
 | `POST /device/pair`, `hello`, `update`, `leave` | public, https only; a saved PC's key in a header (pair: a pairing code or a workspace in the body) | the PC's side of saved devices. Not behind Access |
 | `GET /device/ring?protocol=1` | public, https only; a saved PC's key in a header | the doorbell: a WebSocket the relay rings when the PC should check in. Not behind Access |
@@ -199,7 +200,7 @@ keyed by workspace. So do the built-in agent's settings and tasks.
 | Source file | What it does |
 |---|---|
 | `src/app.js` | router, Access JWT gate, MCP handler, download page |
-| `src/session.js` | `Session` Durable Object: states, audit log, alarm, tagged sockets, the app's polling transport |
+| `src/session.js` | `Session` Durable Object: states, audit log, alarm, tagged sockets, the app's polling transport, and the pictures it keeps when the team's rules say so |
 | `src/registry.js` | `Registry` Durable Object for `session_list`, one per workspace. It also holds the saved PCs' doorbell sockets |
 | `src/device-sessions.js` | how the relay reaches the Durable Objects for a saved PC: ringing a doorbell, making, ending and taking over a session, and ending every session on a stop |
 | `src/permissions.js` | the permission keys, the built-in roles, and the permission each MCP tool needs |

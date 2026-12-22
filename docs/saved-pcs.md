@@ -30,7 +30,9 @@ PC on a customer's unattended machine.
 - **The owner message.** When a session that connected without asking ends,
   and the PC's owner contact is exactly one email address, the relay emails the
   owner. The mail says who connected, from which team, and when the session
-  started and ended. It says nothing about what was done. It also says that only
+  started and ended. It says nothing about what was done, except that pictures of the
+  screen were kept, and for how long, when the session kept any
+  ([Kept pictures](#kept-pictures)). It also says that only
   the team can switch the PC back to asking first, and how to uninstall Support
   from the tray (the menu bar on a Mac). A session the person at the PC allowed
   sends nothing. A PC gets at most 5 of these mails a day. The relay sends them
@@ -244,6 +246,48 @@ itself to 1.1.0. Commands and files still work. The design is in the
 [security model](security-model.md#hidden-programs) and the
 [spec](relay-v1-spec.md#hidden-programs).
 
+### Kept pictures
+
+The relay stores no screenshot unless a team switches on kept pictures for its saved PCs. With
+`keep_pictures_days` in the rules at 1 or more, each session on a saved PC keeps some of its
+screenshots for that many days. It is off by default. Know the limits first:
+
+- **Nothing on the PC says that pictures are kept.** Tell your customers yourself before you
+  switch it on. Only the email to a PC's owner after a session that connected without asking
+  mentions it.
+- **Saved PCs only.** A one-off link session keeps none. A Windows PC must be on 1.1.0.
+- **From a Mac only while no program is hidden.** A Mac hides nothing, so its pictures show
+  everything.
+- **Off stops new pictures.** Earlier ones are deleted on their dates. A program you hide later
+  still shows in them.
+- **A picture after a typed secret** can still show the field it went into. Nothing is kept for 60
+  seconds after `type_secret`.
+- **It takes space.** On Cloudflare's free plan it fits only a team with few sessions: see
+  [Limits](limits.md).
+
+A session keeps at most one picture every 10 seconds and 60,000,000 characters of them, and never
+a zoom. The setting reaches the sessions that start after it. The longest you can set is the
+relay's `KEEP_DAYS`, and the rules' answer gives it as `keep_pictures_max`. A customer can have
+another number, or 0 for off:
+
+```sh
+cloudflared access curl "$api/rules/<customer id>" -X PATCH -H 'content-type: application/json' \
+  -d '{"rev":0,"code":"123456","doc":{"keep_pictures_days":0}}'
+```
+
+A person who holds the permission `pictures.view` (admins, by default) reads them over the team
+API, also after the session ended. The session ids are in `session_list` and in a PC's export:
+
+```sh
+cloudflared access curl "$api/sessions/<session id>/pictures"      # the list, 100 a page
+cloudflared access curl "$api/sessions/<session id>/pictures/1" \
+  | jq -r .data | base64 -d > picture-1.jpg                         # mime says image/jpeg or image/png
+```
+
+The team log gets a `session_pictures_viewed` row for each person who looks, at most once an hour
+for a session. The design is in the [security model](security-model.md#kept-pictures) and the
+[spec](relay-v1-spec.md#kept-pictures).
+
 ## Setting up a saved PC
 
 The owner opens the install link, which is `/install` on the relay. The page
@@ -362,7 +406,8 @@ If the relay cannot be reached, everything is still removed from the PC. The
 final window then says the support team will still see the PC in their list until
 they remove it, and the team must remove it with `DELETE .../devices/<id>`.
 
-Removing a PC deletes its row and its key, not its records. Its session logs, built-in
+Removing a PC deletes its row and its key, not its records. Pictures a session kept go on their own
+dates. Its session logs, built-in
 agent tasks and queue items are deleted `KEEP_DAYS` after they ended (90 days unless the
 relay's operator set another value). An admin can export them with
 `GET .../devices/<id>/export`, or erase them at once with `POST .../devices/<id>/erase`

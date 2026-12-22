@@ -183,7 +183,8 @@ export async function closeEscalation(core, account, id, note) {
 
 const normalizeRow = (r) => ({ rev: Number.isSafeInteger(r?.rev) ? r.rev : 0, doc: r?.doc && typeof r.doc === 'object' ? r.doc : {}, updatedAt: r?.updated_at ?? null, updatedBy: r?.updated_by ?? null });
 
-// The team's rules and every customer's override: { team: { rev, doc }, overrides: Map(customer id -> { rev, doc }), defaultTimeZone }.
+// The team's rules and every customer's override: { team: { rev, doc }, overrides: Map(customer id -> { rev, doc }), defaultTimeZone,
+// keepPicturesMax }. keepPicturesMax is the most days pictures may be kept, or null when there is no limit or an older relay sends none.
 // A customer with no override has none in the map: revision 0 and an empty document.
 export async function fetchRules(core, account) {
   const v = await core.request(account, 'GET', '/api/rules');
@@ -192,6 +193,7 @@ export async function fetchRules(core, account) {
     team: normalizeRow(v.rules),
     overrides: new Map((Array.isArray(v.overrides) ? v.overrides : []).map((o) => [o.customer_id, normalizeRow(o)])),
     defaultTimeZone: typeof v.default_time_zone === 'string' && v.default_time_zone ? v.default_time_zone : 'UTC',
+    keepPicturesMax: Number.isSafeInteger(v.keep_pictures_max) ? v.keep_pictures_max : null,
   };
 }
 

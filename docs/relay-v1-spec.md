@@ -298,13 +298,14 @@ at most 200 characters with no spaces; names at most 100 characters with no
 control characters. Role ids match `[a-z0-9-]{1,40}`. Permission keys are
 `members.manage`, `roles.manage`, `audit.view`, `devices.view`,
 `devices.manage`, `fields.manage`, `sessions.create`, `sessions.view`,
-`sessions.control`, `sessions.end`, `sessions.unattended`, `rules.manage`, `data.manage`. Built-in roles:
+`sessions.control`, `sessions.end`, `sessions.unattended`, `rules.manage`, `data.manage`, `pictures.view`. Built-in roles:
 `admin` (every key, fixed), `technician` (`devices.view`, `devices.manage` and
 `sessions.create`, `sessions.view`, `sessions.control`, `sessions.end`),
 `viewer` (`audit.view`, `devices.view`, `sessions.view`). Only `admin` holds
-`sessions.unattended`, `rules.manage` and `data.manage` by default, and open mode grants none of them.
-`data.manage` erases one PC's records ([Keeping and erasing records](#keeping-and-erasing-records)). Like
-`rules.manage` it is a key in code only, with no migration, and it needs a second factor.
+`sessions.unattended`, `rules.manage`, `data.manage` and `pictures.view` by default, and open mode grants none of them.
+`data.manage` erases one PC's records ([Keeping and erasing records](#keeping-and-erasing-records)), and
+`pictures.view` shows the pictures a session kept ([Kept pictures](#kept-pictures)). Like
+`rules.manage` both are keys in code only, with no migration, and both need a second factor.
 
 `sessions.unattended` means "connect to a PC without asking the person at it, and
 switch a PC to any time". It needs a second factor like `sessions.control` does.
@@ -321,6 +322,7 @@ edited `technician` or `viewer`, and a deleted one keeps a row with `deleted = 1
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_request` | a body that is not a JSON object, a bad identity, name, role id, permission list (an unknown key) or query value, a `PATCH` with no field |
+| 503 | `unavailable` | kept pictures whose team log row could not be written, or whose session could not be reached; also a code that could not be checked and an export page with a record that could not be read |
 | 400 | `unknown_role` | a member given a role that does not exist |
 | 403 | `forbidden` | `Origin` header, Access refused, or a team change that breaks the escalation rules below |
 | 403 | `not_member` | the workspace has members and the caller is not one, or a created workspace has none |
@@ -519,7 +521,8 @@ Log kinds: `customer_added`, `customer_changed`, `customer_removed`, `site_added
 `device_requested`, `device_approved`, `device_changed`, `device_removed`,
 `device_left`, `device_session_started`, `device_session_taken_over`,
 `device_session_ended` ([Saved-PC sessions](#saved-pc-sessions)), `device_data_erased`
-(the PC's id only, [Keeping and erasing records](#keeping-and-erasing-records)),
+(the PC's id only, [Keeping and erasing records](#keeping-and-erasing-records)), `session_pictures_viewed`
+(the session's id only, [Kept pictures](#kept-pictures)),
 `workspace_stopped` and `workspace_resumed`. A detail names ids and names, never a code, a key, an owner
 contact or a field value. The only unlogged writes are a PC's check-in details (at
 most every 5 minutes, or once a minute when a value changed) and purging expired
@@ -553,8 +556,8 @@ month is over. An error skips to the next item.
 
 | Object and route | Body | Answer |
 |---|---|---|
-| `Session` `POST /purge` | `{before: <ms> \| null, device_id?, workspace?}` | `{ok:true, purged:true}`, or `{ok:false, reason}` with `live`, `young`, `other_device` or `unknown`. It acts only when `state` is `ended`, `cleanup_pending` is not true, and `before` is null (an erase) or `ended_at < before`. With `device_id` its stored PC id must match. A session past its deadline is ended first. It runs `deleteAll()` (every key, every table and the alarm), creates the empty `log` table again and writes the tombstone `{state:"ended", purged_at, workspace}`. On `live` or `young` it pushes its state to the Registry, which gives its row a fresh `updated_at`; `young` also carries `ended_at`, which the Registry then stores as the row's `updated_at`, so the row is due when the keep time is over |
-| `Session` `POST /export` | `{device_id, after, workspace?}` | `{ok:true, session:{sid, label, state, created_at, ended_at, ended_reason, machine, user, people, log:[{ts, kind, detail}]}, next}`: up to 500 log rows after row number `after`, `next` the row to go on from or null. `{ok:false, reason}` with `other_device`, `purged` or `unknown` |
+| `Session` `POST /purge` | `{before: <ms> \| null, device_id?, workspace?}` | `{ok:true, purged:true}`, or `{ok:false, reason}` with `live`, `young`, `other_device` or `unknown`. It acts only when `state` is `ended`, `cleanup_pending` is not true, and `before` is null (an erase) or `ended_at < before`. With `device_id` its stored PC id must match. A session past its deadline is ended first. It runs `deleteAll()` (every key, every table, the kept pictures among them, and the alarm), creates the empty `log` table again and writes the tombstone `{state:"ended", purged_at, workspace}`. On `live` or `young` it pushes its state to the Registry, which gives its row a fresh `updated_at`; `young` also carries `ended_at`, which the Registry then stores as the row's `updated_at`, so the row is due when the keep time is over |
+| `Session` `POST /export` | `{device_id, after, workspace?}` | `{ok:true, session:{sid, label, state, created_at, ended_at, ended_reason, machine, user, people, log:[{ts, kind, detail}], pictures?}, next}`: up to 500 log rows after row number `after`, `next` the row to go on from or null. `pictures` is there only when `after` is 0: every kept picture as `{n, ts, delete_at, actor, action, mime, w, h}`, never its bytes. `{ok:false, reason}` with `other_device`, `purged` or `unknown` |
 | `AgentTask` `POST /purge` | `{before: <ms> \| null}` | the same answers without `other_device`. It reads its own row: `live` while the row has not ended or its own cleanup is not done, `young` when the row ended at or after `before`. It runs `deleteAll()` and keeps no tombstone: a task id is never used again, and a purged task answers 404 |
 | `AgentTask` `GET /export` | | `{instructions, steps, notes}` |
 | `Registry` `POST /purge` | `{before, limit}` or `{device_id, limit}`, `workspace?` | `{purged, left, kept, waiting}`. With `before` it picks the rows whose `updated_at < before`, whatever their state, oldest first. With `device_id` it picks the rows whose label ends with `(<device_id>)`. It calls each row's Session `/purge` and deletes the row on `purged` or `unknown`. `left` says more rows matched than `limit` (at most 25); `kept` counts the rows a Session refused; `waiting` counts the rows that stay though they are not another PC's: the Session could not be asked, or is live or young |
@@ -572,7 +575,9 @@ team log rows whose detail names the PC (500 a page). When a task, the session l
 the page is 503 `unavailable`, and the same cursor can be asked again: a page never leaves a record out. A task
 whose object is gone has `instructions` null and no steps or notes. A session is kept only when its own `/export` confirms the
 PC id, so a one-off session with a label that names the PC is left out. A session whose log does not fit one
-answer appears again on the next page with the rows that follow. `audit` is `null` unless the caller holds
+answer appears again on the next page with the rows that follow. The pictures it kept are listed the first
+time it appears (`pictures`), without their bytes: read those over the
+[pictures route](#kept-pictures) before an erase. `audit` is `null` unless the caller holds
 `audit.view`. `next` is null on the last page; a cursor the relay did not make is 400 `bad_request`.
 `keep_days` is the deployment's `KEEP_DAYS`.
 
@@ -1240,7 +1245,8 @@ before each model call, as for a task started with `agent_start` over OAuth.
 It holds the last full screenshot a tool returned (a `zoom` never replaces it), is dropped
 when the task ends, and is lost if the object is evicted (then 404 `no_frame` until the task
 takes another). Taking a picture bumps the task's status `rev`, which a waiting status
-read sees. The relay does not store the picture in the Session or Registry either.
+read sees. The task's picture is never stored. The relay stores no screenshot unless a team
+switches on [kept pictures](#kept-pictures) for its saved PCs, and then only in the Session.
 
 **Notifications.** One row per person per event in `notifications` (migration
 `0007_notify.sql`), for members who are people, never service tokens. The events and who gets them:
@@ -1446,7 +1452,9 @@ sign-in links, from `MAIL_FROM`), and the PC started at most 5 sessions without
 asking in the 24 hours up to and including this one. The mail is in English. It
 names who connected, the team, the PC, and when the session started and ended. It
 says that only the team can switch the PC back to asking first, and how to
-uninstall Support from the tray or the menu bar. It holds nothing about what was
+uninstall Support from the tray or the menu bar. When the session kept at least one
+[picture](#kept-pictures) it adds "Pictures of the screen were kept during this connection. They are
+deleted within N days.", N being the longest any of them is kept. It holds nothing about what was
 done: no command, path, note or summary. The session log gets one row of kind
 `owner_message` with the detail `sent`, `capped` (the sixth or later of the day)
 or `failed` (the database read or the provider failed). It never holds the
@@ -1702,8 +1710,10 @@ display, and comes within 60 seconds of the log's last row (itself such a
 screenshot) is not a new row: it makes that row `screenshot 1280x800 (x3)` and
 moves its time to the latest. The app takes a picture every few seconds while a
 tab is open. Nothing else is merged: not a click between them, not another
-person, not `via agent` with the person's own, not a failed screenshot. A `control` row is `request_full_control`. Screenshots and
-every other image are never stored: not in SQLite, not in the registry, not in
+person, not `via agent` with the person's own, not a failed screenshot. A `control` row is `request_full_control`. A `pictures` row says
+once each that pictures are kept, that the size limit stopped them and that one could not
+be stored ([Kept pictures](#kept-pictures)). The relay stores no screenshot unless a team
+switches on kept pictures for its saved PCs, and no image is ever in the registry or in
 a log. The relay does not write to the Worker log at all, so tool arguments and
 results can not reach it. A `hello` row holds the stored, truncated machine
 (100), user (100), ps (40) and agent (40) values, never the raw message. The
@@ -1742,8 +1752,9 @@ widens anyone's access.
 **What a Session keeps.** In its own storage, ending with it: `participants` (`{identity: {role: "invited"|"watcher",
 since, by}}`, at most 20 people besides the driver), `offer` (`{to, by, at, expires_at}`, 2 minutes), `accepting`
 (`{to, from, until, claim}`, a reservation that lapses after 30 seconds), `handed_over` (`{from, to, at}` for the
-last accept or claim, `null` after a take-over) and `driver_since`. In memory only, never in storage: `frame`, the last
-full screenshot `{rev, at, mime, data}`. Routes of the object, all internal, all naming `workspace` and answering a
+last accept or claim, `null` after a take-over) and `driver_since`. In memory only: `frame`, the last
+full screenshot `{rev, at, mime, data}`. (A session of a team that keeps pictures also stores its own copies of some
+screenshots: [Kept pictures](#kept-pictures).) Routes of the object, all internal, all naming `workspace` and answering a
 session of another workspace as one that does not exist (`{ok:false, code:"not_found"}`):
 
 | Route | What |
@@ -1755,8 +1766,9 @@ session of another workspace as one that does not exist (`{ok:false, code:"not_f
 
 **The picture.** `frame` is replaced by any screen result that carries an image, except a `zoom` and `type_secret` (whose
 picture may show what was typed). `rev` only grows, also across a restart of the object (it is at least the clock in
-milliseconds), so a reader that holds a picture can tell a new one. It is dropped when the session ends or the object is evicted. No
-test finds picture bytes in any D1 row, KV value, Session or Registry storage, or statement.
+milliseconds), so a reader that holds a picture can tell a new one. It is dropped when the session ends or the object is evicted. The relay
+stores no screenshot unless a team switches on [kept pictures](#kept-pictures) for its saved PCs: with that off, tests look
+for picture bytes in every D1 row, KV value, Session and Registry storage and statement, and find none.
 
 **One-off drivers.** `session_create` by a real member (authorized, not through open mode) stores the caller as the
 session's `driver`, like a saved PC's. In open mode no driver is stored. A command from anyone else is refused
@@ -1864,12 +1876,15 @@ first answer: `restart`, `shutdown`, `install` and `uninstall` are `approve`, `c
 `allow`, no hours, no protected or hidden entries, `time_zone` `null`. `hidden_programs` (1.1.0) names the programs a
 saved Windows PC blacks out in every picture and refuses to the screen tools ([Hidden programs](#hidden-programs)). An
 entry is a file name such as `KeePass.exe`: a path or a bare `.exe` matches no process, so it is 400. The field is
-last in the field order, and a Windows app 1.0.0 or a Mac ignores it.
+last in the field order but one, and a Windows app 1.0.0 or a Mac ignores it. `keep_pictures_days` (1.1.0) is how many days the
+relay keeps some of a saved-PC session's screenshots ([Kept pictures](#kept-pictures)): a whole number from 0 (off, the
+default) to 999999, else 400. It is last in the field order, and every PC ignores it.
 
 A customer's override has the same fields, all optional. A field it sets replaces the team's (a list
 replaces, it never merges). The **effective rules** for a PC are the team's document with its site's
 customer's override over it, `time_zone` resolved (its own, else `DEFAULT_TIME_ZONE`, else `UTC`; a value
-that is not a zone counts as unset), and an hour rule with no hours left counted as `never`. The effective
+that is not a zone counts as unset), an hour rule with no hours left counted as `never`, and `keep_pictures_days` brought
+down to `KEEP_DAYS` when it is above it (`KEEP_DAYS` 0 sets no limit). The effective
 document also carries `rev`, the team row's and the override row's revisions added.
 
 ### Settings and storage
@@ -1892,14 +1907,15 @@ authenticator code in the body (below). While `default` is open a write is 409 `
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET .../rules` | | `{rules:{rev,doc,updated_at,updated_by}, overrides:[{customer_id,rev,doc,updated_at,updated_by}], default_time_zone}`. `rev` 0 and the defaults when never saved; at most 1,000 overrides |
+| `GET .../rules` | | `{rules:{rev,doc,updated_at,updated_by}, overrides:[{customer_id,rev,doc,updated_at,updated_by}], default_time_zone, keep_pictures_max}`. `keep_pictures_max` is the most a save may set for `keep_pictures_days`: `KEEP_DAYS`, or `null` when that is 0. `rev` 0 and the defaults when never saved; at most 1,000 overrides |
 | `PATCH .../rules` | `{rev, doc, code}` | `{rules:{rev,doc,updated_at,updated_by}}`. `doc` is the whole document, `rev` the revision read (0 if none) |
-| `GET .../rules/<customer id>` | | `{customer_id,rev,doc,updated_at,updated_by,effective}`: `doc` is the override (`{}` when none), `effective` the rules in force for that customer. 404 `not_found` for a customer that does not exist |
+| `GET .../rules/<customer id>` | | `{customer_id,rev,doc,updated_at,updated_by,effective,keep_pictures_max}`: `doc` is the override (`{}` when none), `effective` the rules in force for that customer. 404 `not_found` for a customer that does not exist |
 | `PATCH .../rules/<customer id>` | `{rev, doc, code}` | `{override:{customer_id,rev,doc,updated_at,updated_by}}`. `doc` holds only the fields it overrides |
 | `DELETE .../rules/<customer id>` | `{code, rev?}` | `{removed:{customer_id}}`; the customer has the team's rules again |
 
 Other methods are 405. `rev` must be a whole number from 0; a `PATCH` without it is 400. A `rev` that
-is not the current one is 409 `stale`. An override's `rev` never repeats for a customer: a removed override
+is not the current one is 409 `stale`. A `keep_pictures_days` above `keep_pictures_max` is 400 `bad_request`, also in a
+document read back unchanged after the operator lowered `KEEP_DAYS`. An override's `rev` never repeats for a customer: a removed override
 (by `DELETE`, or a `PATCH` with no fields) keeps its row as `{}` with the next revision and reads as none
 (`rev` 0), and the next override for that customer goes on from there, so a save that read the old one is stale. A document that fails the checks above, an override that would leave an hour
 rule with no hours from the team or itself, and a customer that does not exist are refused before the code is checked,
@@ -1937,7 +1953,7 @@ its site, the team's row and the customer's row):
 
 | Field | Holds |
 |---|---|
-| `rules` | the effective document: `{rev, time_zone, hours, restart, shutdown, install, uninstall, close_program, protected_programs, protected_folders, hidden_programs}` |
+| `rules` | the effective document: `{rev, time_zone, hours, restart, shutdown, install, uninstall, close_program, protected_programs, protected_folders, hidden_programs, keep_pictures_days}` |
 | `rules_tag` | the first 16 hex characters of the SHA-256 of the document without `rev`, as canonical JSON. The PC compares it with a frame's tag |
 | `hours_utc` | the business-hour spans of the next 8 days as `[[start,end],...]` in Unix seconds (a span already running is listed whole; empty when there are no hours) |
 | `hours_until` | the end of that 8-day horizon, Unix seconds. Past it every moment counts as business hours |
@@ -2184,6 +2200,62 @@ hidden program, a one-off link has no rules, and a Mac hides nothing.
   `WS_EX_TRANSPARENT` or `WS_EX_NOREDIRECTIONBITMAP`), each shrunk by 16 pixels. A list that cannot be read is an error and
   no picture is sent. A click or drag on such a window, keys while it has the focus, `ui_tree` of it and `ui_act` on its
   controls are refused with `... the team's rules hide`.
+
+### Kept pictures
+
+`keep_pictures_days` in the rules in force, 0 by default. While it is 1 or more, a saved-PC session keeps some of its
+full screenshots for that many days, in its own Durable Object. Limits first: nothing on the PC tells the person there,
+a Mac's picture shows everything, a picture after a typed secret may still show the field it went into, and switching
+the setting off deletes nothing.
+
+**What is kept.** At the first attach the Session reads the rules in force once and stores `keep_days` (0 when the read
+fails; a reattach does not change it). Each screen action already reads the rules once, and the same read decides. The
+picture a screen action returned is kept when all of these hold:
+
+- the session is a saved PC's, never a one-off link's;
+- the rules were read for this action and give 1 or more days, and `keep_days` is 1 or more;
+- the client's `caps` hold `redact`, or its `agent` starts with `macos-` and `hidden_programs` is empty in the rules
+  just read. A Windows app without `redact` (below 1.1.0) is never kept;
+- no `type_secret` ran in the last 60 seconds. The time is stored (`secret_at`) before the action is sent and again when
+  it returns;
+- it is a picture `frame` would hold: not a `zoom` and not the picture of a `type_secret`;
+- at least 10 seconds have passed since the last kept one, and the session's kept pictures, this one included, are at
+  most 60,000,000 base64 characters.
+
+**Where.** Table `shots(n INTEGER PRIMARY KEY AUTOINCREMENT, ts, delete_at, actor, action, mime, w, h, data)` in the
+Session's SQLite, made with the first picture. `data` is the base64 text as the PC sent it: the relay never decodes or
+hashes it. `delete_at` is `ts` plus the fewer of `keep_days` and the days now, and never changes. The counters
+(`kept_last_at`, `kept_chars`, `kept_days_max`) are stored values, written with the row. Keeping runs after the action's
+answer is built and catches every error, so a full storage costs the picture and never the action. The bytes are never
+in the `log` table, `/status`, `/watch`, `/export`, the Registry, D1, KV or a task.
+
+**The session log** gets rows of kind `pictures`, each at most once a session: `kept for N days` at the first kept
+picture, `full` when the size limit stops one, `not kept` when one could not be stored.
+
+**Deleting.** A session ends within 24 hours of its attach, before any of its pictures is due. The alarm of an ended
+session runs a pending cleanup first, then deletes the rows whose `delete_at` has passed, then is set to the earlier of
+the next `delete_at` and the cleanup's own retry. The cleanup of old records and an erase take the whole table with the
+session.
+
+**Reading**, over the team API. Both need `pictures.view` and a person, and work on a live and on an ended session until
+it is purged:
+
+| Route | Answer |
+|---|---|
+| `GET .../sessions/<sid>/pictures?after=<n>&limit=<1..100>` | `{pictures:[{n, ts, delete_at, actor, action, mime, w, h}], next}`, oldest first. `after` is a picture's number (default 0), `limit` 100 by default, and `next` the last number when more remain, else `null` |
+| `GET .../sessions/<sid>/pictures/<n>` | the same fields and `data`, the base64 text |
+
+Errors: 400 `bad_request` (a bad `after` or `limit`), 403 `permission_denied`, 403 `not_member`, 403 `forbidden` (a
+service identity, whatever its role), 404 `not_found` (another workspace's session, an unknown or purged one, a picture
+that is gone or was never kept), 405, 503 `unavailable`. A picture past its `delete_at` is 404 and out of the list even
+while the alarm has not deleted it. The technician app's token gets 404 on both, and neither is an MCP tool.
+
+Before the first picture or list with a picture in it is shown, the team log gets `session_pictures_viewed` with the
+session's id, by the viewer, at most once an hour for each viewer and session (`pictures_viewed`, the last 20 viewers).
+When that row cannot be written the answer is 503 with no picture, and the time is not stored.
+
+Inside the relay the routes are `GET /pictures?workspace=&viewer=&after=&limit=` and `&n=` on the Session. They check
+the workspace and that the session exists, and not that it is live, unlike `/frame`.
 
 ### On the PC
 
@@ -2447,7 +2519,9 @@ finish."; two in a row end the task as `stuck`.
 Conversations are append-only, in memory, in the provider's own shape: OpenAI reasoning
 items are replayed in order with their encrypted content, and a Claude thinking block
 comes back as the model gave it, with the binding set to drop a block on a mismatch.
-Screenshots are never stored. A fresh conversation starts every 12 tool calls or after
+The task never stores a screenshot. (The relay stores no screenshot unless a team switches on
+[kept pictures](#kept-pictures) for its saved PCs, and then the Session keeps them, not the
+task.) A fresh conversation starts every 12 tool calls or after
 the object restarts, from the task, the last note and a new screenshot. Stored per task
 are only redacted step records (the verb and a short detail, never typed text) and the
 notes.
@@ -2933,13 +3007,18 @@ never update themselves.
     `/app/w/default`), uses the token on `/app/w/default/api/devices` and
     `/app/w/default/mcp`, and finds it a 401 on `/mcp` and an MCP token a 401 on `/app`.
     `test/notify.test.js` covers the events, the feed and the settings, and
-    `test/agent-frame.test.js` the picture, including that no storage holds image bytes.
+    `test/agent-frame.test.js` the picture, including that no storage holds image bytes while
+    kept pictures are off.
 
 14. People on a session: `test/participants.test.js` (invites, the roster, the picture and its route),
     `test/handover.test.js` (the access rule on every side, the offer, the three steps and their faults),
     `test/link-handover.test.js` (one-off drivers and the built-in agent), `test/escalations.test.js` (the
     queue, claims and the agent's items) and `test/team-tools.test.js` (the agent-mode gate and the agent's
     tool list) run against the real Worker, Session objects and D1 stand-in.
+
+15. Kept pictures: `test/pictures.test.js` (what is kept and what never is, the limits, the alarm, purge and erase, and a
+    scan of every store for picture bytes) and `test/pictures-api.test.js` (the two routes, the team log row, the
+    export and the limit of the setting) run the Session's real SQL on `node:sqlite`.
 
 15. Rules and approvals: `test/rules.test.js` runs `decide`, the business hours, the merge and the
     validation against `test/fixtures/rules-cases.json`, and `test/app-native.cs` runs the same file
@@ -2985,8 +3064,15 @@ never update themselves.
   after the session ends, control moves or the relay restarts. The person at the PC is never asked to
   approve an action. Saving or removing rules takes `rules.manage`, a person and a fresh code, and the
   log holds field names, never values.
-- A screenshot, typed text and a secret are never stored by the relay: not in
-  the audit log, the Session storage, the registry or the Worker log.
+- Typed text and a secret are never stored by the relay: not in the audit log, the Session
+  storage, the registry or the Worker log. The relay stores no screenshot unless a team switches on kept
+  pictures for its saved PCs.
+- A kept picture is in its own session's `shots` table and nowhere else, exactly as the PC sent it, and is deleted on the
+  date fixed when it was kept, never later than `KEEP_DAYS` after. It is never a zoom, a picture within 60 seconds after a
+  `type_secret`, one of a one-off session, one from a Windows app that cannot hide, or one from a Mac while a program is hidden.
+  Keeping one never changes or fails the action. Kept pictures are read only by a person holding `pictures.view`, after the team log
+  has the row, and never through the technician app's token or an MCP tool. Nothing on the PC says that pictures are kept, and the docs
+  say so wherever they describe them.
 - A session, task or queue item is deleted only after it ended, `KEEP_DAYS` later or by an erase, never
   while live. A purged session keeps its tombstone, so its name is never made again. No row of the team
   log is ever deleted or changed. An erase needs `data.manage`, a person and a fresh code, and never lowers
@@ -3012,9 +3098,9 @@ never update themselves.
 - A team's AI provider key is sealed at rest, opened only inside an `AgentTask`
   object, and never appears in an API answer, a tool result, a log row, a team log
   row, a step record or an error. A provider's own error text is never shown.
-- The relay never stores a screenshot or typed text for the agent either: the
+- An agent task never stores a screenshot or typed text either: the
   conversation lives in the task object's memory, and the stored step records
-  hold only the verb and a short detail.
+  hold only the verb and a short detail. A session it drives keeps pictures only as any other does.
 - The technician app's routes take a bearer token made for the app's address and nothing
   else, refuse an `Origin` header, need JSON on a write, and serve members only. An MCP
   client's token is a 401 on `/app`, and the app's is a 401 on `/mcp`. `/api/v1` stays

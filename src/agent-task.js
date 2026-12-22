@@ -11,8 +11,9 @@
 // model is told "outcome unknown; take a screenshot".
 //
 // The conversation lives in memory only, in the provider's own shape and only ever
-// appended to. Screenshots are never stored. What is stored is redacted: the verb and a
-// short detail of each step, and the notes. The one picture kept is the last full
+// appended to. This object never stores a screenshot. (The relay stores no screenshot unless a team
+// switches on kept pictures for its saved PCs, and then the Session keeps them, src/session.js.) What is
+// stored is redacted: the verb and a short detail of each step, and the notes. The one picture held is the last full
 // screenshot (never a zoom), in a field of this object, for the technician's app to show
 // while the task works: it is read through /frame, dropped when the task ends, and lost
 // if the object is evicted. A fresh conversation starts every 12 tool

@@ -4,7 +4,7 @@ import { useApp } from '../context.jsx';
 import { formatDateTime } from '../format.js';
 import { useLoad } from '../hooks.js';
 import { t } from '../i18n/index.js';
-import { ACTIONS, DAYS, FOLDER_MAX, HOUR_VALUES, LIST_MAX, PROGRAM_MAX, VALUES, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, problemWith, teamDoc, timeZones } from '../rules.js';
+import { ACTIONS, DAYS, FOLDER_MAX, HOUR_VALUES, LIST_MAX, PICTURES_DAYS_START, PROGRAM_MAX, VALUES, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, picturesText, problemWith, teamDoc, timeZones } from '../rules.js';
 import { CodeDialog } from './CodeDialog.jsx';
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -43,9 +43,10 @@ export function Rules() {
   if (!data || !draft) return <Page />;
 
   const defaultZone = data.rules.defaultTimeZone;
+  const { keepPicturesMax } = data.rules;
   const isCustomer = scope !== TEAM;
   const merged = isCustomer ? { ...team, ...draft } : draft;
-  const inForce = effective(team, isCustomer ? draft : null, defaultZone);
+  const inForce = effective(team, isCustomer ? draft : null, defaultZone, keepPicturesMax);
   const dirty = changedFields(source, draft).length > 0;
   const hasOverride = isCustomer && data.rules.overrides.has(scope);
 
@@ -63,7 +64,7 @@ export function Rules() {
   };
 
   function review() {
-    const p = problemWith(draft, merged);
+    const p = problemWith(draft, merged, { keepPicturesMax });
     if (p) { setProblem(t(p.key, p.vars)); return; }
     setProblem(null);
     setDialog('save');
@@ -144,6 +145,10 @@ export function Rules() {
         <Field name="hidden_programs" title={t('rules.hidden_title')} help={t('rules.hidden_help')} note={t('rules.hidden_not_mac')} customer={isCustomer} own={own('hidden_programs')} onOwn={sameAsTeam} teamText={team.hidden_programs.join(', ') || t('rules.none')}>
           <ListEditor key={scope} name="hidden" items={draft.hidden_programs ?? []} max={PROGRAM_MAX} placeholder={t('rules.hidden_placeholder')} addLabel={t('rules.hidden_add')} check={hiddenProblem} onChange={(l) => set('hidden_programs', l)} />
         </Field>
+
+        <Field name="keep_pictures_days" title={t('rules.pictures_title')} help={t('rules.pictures_help')} note={t('rules.pictures_not_told')} customer={isCustomer} own={own('keep_pictures_days')} onOwn={sameAsTeam} teamText={picturesText(effective(team, null, defaultZone, keepPicturesMax).keep_pictures_days)}>
+          <PicturesEditor days={draft.keep_pictures_days ?? 0} max={keepPicturesMax} onChange={(d) => set('keep_pictures_days', d)} />
+        </Field>
       </fieldset>
 
       {isCustomer ? (
@@ -156,6 +161,7 @@ export function Rules() {
             <dt>{t('rules.programs_title')}</dt><dd>{inForce.protected_programs.join(', ') || t('rules.none')}</dd>
             <dt>{t('rules.folders_title')}</dt><dd>{inForce.protected_folders.join(', ') || t('rules.none')}</dd>
             <dt>{t('rules.hidden_title')}</dt><dd>{inForce.hidden_programs.join(', ') || t('rules.none')}</dd>
+            <dt>{t('rules.pictures_title')}</dt><dd>{picturesText(inForce.keep_pictures_days)}</dd>
           </dl>
         </section>
       ) : null}
@@ -266,6 +272,28 @@ function HoursEditor({ hours, onChange }) {
         );
       })}
     </div>
+  );
+}
+
+// Kept pictures: off, or a number of days. What is typed stays as text until it is a number from 1, so an empty field never
+// reads as off; problemWith says what is wrong with it on a save. max is null when the relay gives no limit.
+function PicturesEditor({ days, max, onChange }) {
+  const id = useId();
+  const on = days !== 0;
+  return (
+    <>
+      <label className="toggle">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked ? Math.min(PICTURES_DAYS_START, max ?? PICTURES_DAYS_START) : 0)} />
+        <span><span className="t-name">{t('rules.pictures_on')}</span></span>
+      </label>
+      {on ? (
+        <div className="form-row rdays">
+          <label htmlFor={`${id}-days`}>{t('rules.pictures_days_label')}</label>
+          <input id={`${id}-days`} type="text" inputMode="numeric" maxLength={6} autoComplete="off" value={String(days)} onChange={(e) => { const v = e.target.value.trim(); onChange(/^[1-9]\d*$/.test(v) ? Number(v) : v); }} />
+          {max !== null ? <span className="help">{t('rules.pictures_max', { max })}</span> : null}
+        </div>
+      ) : null}
+    </>
   );
 }
 

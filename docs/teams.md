@@ -44,11 +44,13 @@ an attempt to edit or add a role, or to change or remove a member, gets a 409
   `members.manage`, `roles.manage`, `audit.view`, `devices.view`,
   `devices.manage`, `fields.manage`, `sessions.create`, `sessions.view`,
   `sessions.control`, `sessions.end`, `sessions.unattended`, `rules.manage`,
-  `data.manage`. Only `admin` holds `sessions.unattended` ("connect to a PC
+  `data.manage`, `pictures.view`. Only `admin` holds `sessions.unattended` ("connect to a PC
   without asking the person at it, switch a PC to any time, and approve actions
-  the rules hold"), `rules.manage` ("change the team's rules") and `data.manage`
+  the rules hold"), `rules.manage` ("change the team's rules"), `data.manage`
   ("erase what the relay holds about a PC", see
-  [What the relay keeps](security-model.md#what-the-relay-keeps-and-for-how-long))
+  [What the relay keeps](security-model.md#what-the-relay-keeps-and-for-how-long)) and
+  `pictures.view` ("see the pictures a session kept", see
+  [Kept pictures](saved-pcs.md#kept-pictures))
   by default, and open mode never grants any of them. A workspace that edited `technician` or
   `viewer` before the device permissions existed keeps its edit, without them
   (admins hold every permission). Because `technician` and `viewer` now hold

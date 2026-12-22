@@ -2,7 +2,7 @@
 // doorbell, asking who is online, making a Session object for a PC, ending or
 // taking over a session, and ending every live session when a workspace stops. The same
 // hooks reach a session's people and its handover steps (src/session-people.js), for saved
-// PCs and one-off link sessions alike.
+// PCs and one-off link sessions alike, and the pictures a session kept, also after it ended.
 // src/devices.js calls these through the hooks object it is built with, so the
 // device store never touches a Durable Object itself and its tests can leave
 // them out.
@@ -35,6 +35,9 @@ export const OPERATOR_END_REASONS = Object.freeze(['stopped', 'removed', 'replac
 // about 25 seconds. A PowerShell session makes it on its next message, on its next
 // attach, or when its alarm fires, which is every 30 seconds while attached.
 export const STOP_FANOUT_MAX = 40;
+
+// Rows in one page of a session's kept pictures.
+export const PICTURES_PAGE_MAX = 100;
 
 const WATCH_STATES = new Set(['pending', 'consumed', 'waiting', 'attached', 'ended', 'unknown']);
 
@@ -201,6 +204,26 @@ export function deviceHooks(env, { devTtlMs = 0 } = {}) {
     async frame(slug, sid, actor) {
       try {
         const r = await session(sid).fetch(`https://do/frame?workspace=${encodeURIComponent(slug)}&actor=${encodeURIComponent(actor)}`);
+        return { status: r.status, body: await r.json() };
+      } catch (_) {
+        return null;
+      }
+    },
+
+    // The pictures a Session kept, for the team API (src/api.js), which has checked who asks: a page of the list after
+    // the picture numbered `after`, or with `n` that picture with its bytes. Unlike frame() this asks nothing about the
+    // session being live: a kept picture is read after the session ended, until it is due or the session is purged.
+    // { status, body }, or null when the Session cannot be reached. An id that is no Session's is the 404 of one never made.
+    async pictures(slug, sid, { viewer, after = 0, limit = PICTURES_PAGE_MAX, n = null }) {
+      let stub;
+      try {
+        stub = session(sid);
+      } catch (_) {
+        return { status: 404, body: { ok: false, code: 'not_found', error: 'no such session' } };
+      }
+      try {
+        const q = new URLSearchParams({ workspace: slug, viewer, ...(n === null ? { after: String(after), limit: String(limit) } : { n: String(n) }) });
+        const r = await stub.fetch(`https://do/pictures?${q}`);
         return { status: r.status, body: await r.json() };
       } catch (_) {
         return null;

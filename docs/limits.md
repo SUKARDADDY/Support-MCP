@@ -70,6 +70,11 @@ Back to the [README](../README.md).
   approval waits at most 5 minutes, one at a time per session. Restarts and
   shutdowns force programs closed, so unsaved work is lost. Installs and
   uninstalls need a PC set to full control and run as SYSTEM.
+- Kept pictures ([saved PCs](saved-pcs.md#kept-pictures)) are off until a team switches them on. A session keeps at
+  most one picture every 10 seconds and 60,000,000 base64 characters of them. Cloudflare's free plan holds 5 GB
+  across all objects, and a full account fails every write, so sessions stop working too. At 60 MB a session about
+  80 full sessions fit at one time: less than one full session a day at 90 days, 2 to 3 a day at 30. Move to
+  Workers Paid before you switch this on for a busy team.
 - The built-in agent runs at most 120 tool calls and 2 hours per task, one task at a
   time on a PC, on the OpenAI or Claude key the team saved. It cannot type passwords. It
   can run system-level commands, so the caps bound spend and time, not the harm of one bad

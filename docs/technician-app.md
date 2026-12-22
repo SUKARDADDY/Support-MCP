@@ -119,9 +119,11 @@ those arrive in a later release, and the app's core has no tool for them. A tab 
 without a saved PC: a one-off link's session has no PC id and is read and driven the same way.
 
 - While a built-in agent task works on the session, the tab shows the last picture the task
-  took. The relay holds the picture in memory only, for the task's starter and the session's
-  driver. The tab keeps the task's status open on the relay and fetches the picture again whenever
-  it changes. It takes no screenshot of its own then, because the PC handles one command at a time.
+  took. The relay holds this picture in memory only, for the task's starter and the session's
+  driver. (The relay stores no screenshot unless a team switches on
+  [kept pictures](saved-pcs.md#kept-pictures) for its saved PCs. The app does not show those.)
+  The tab keeps the task's status open on the relay and fetches the picture again whenever it
+  changes. It takes no screenshot of its own then, because the PC handles one command at a time.
 - Otherwise, if you are the driver and the tab is on screen, it takes a screenshot every 3 seconds.
   It stops at once when the relay answers that someone else is driving or the PC is busy with the
   agent, and starts again when you press **Try the screen again** or take over. It also stops
@@ -188,7 +190,7 @@ without asking its owner, also the permission to connect without asking.
   ("Picture from 12 s ago"). The tab reads the session's status every 10 seconds, which carries `frame_rev`,
   and fetches the picture (`GET .../api/sessions/<session>/frame`) only when that number is one it has not
   fetched. A watcher takes no screenshot of its own and does not follow the driver's agent task. The picture
-  is held in the relay's memory only.
+  it shows is held in the relay's memory only.
 - **Hand over** (the driver). Offer control to someone who is watching. The offer lasts 2 minutes, and the
   banner shows the driver **Cancel the offer**. The person it was made to sees "<name> offered you control"
   with **Take control** and **Not now**, in the tab and from the notification. They become the driver once the PC
@@ -207,6 +209,25 @@ without asking its owner, also the permission to connect without asking.
   changes something, and when a queue notification arrives.
 - In a team that uses only the built-in agent the relay refuses most of this (`mode`). The queue's lists,
   Close and ticket claims still work.
+
+## The Rules screen
+
+Everyone who sees saved PCs reads the team's rules here, and people who hold `rules.manage` change
+them with a fresh code from their authenticator. What the rules do is in [Rules and
+approvals](saved-pcs.md#rules-and-approvals).
+
+- **Keep pictures** is the last panel, after **Hidden programs**. It is off, or a number of days.
+  Switching it on starts at 30 days, or at the most the relay allows when that is less, and the
+  panel shows that longest number when the relay has one. It says what a team must know first: saved
+  PCs only and not one-off links, from a Mac only while no program is hidden, off stops new pictures
+  and earlier ones are deleted on their dates, and nothing on the PC says that pictures are kept.
+- For a customer, clear **Same as team** and switch it off, or set other days, for that customer
+  only.
+- **Rules on this PC**, in a PC's detail, shows the days in force or Off.
+- The app does not show kept pictures: its sign-in gets 404 on them. A person who holds
+  `pictures.view` reads them [over the team API](saved-pcs.md#kept-pictures).
+- A team's save leaves the field out while it is off, as it does an empty hidden list, so a relay
+  before 1.1.0 still takes the save.
 
 ## Notifications
 

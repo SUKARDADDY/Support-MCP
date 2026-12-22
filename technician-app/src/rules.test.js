@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ACTIONS, DEFAULT_DOC, FIELDS, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, problemWith, teamDoc, timeZones } from './rules.js';
+import { ACTIONS, DEFAULT_DOC, FIELDS, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, picturesText, problemWith, teamDoc, timeZones } from './rules.js';
 
 const HOURS = { mon: ['08:00', '18:00'], tue: ['08:00', '18:00'], wed: ['08:00', '18:00'], fri: ['08:00', '13:00'] };
 
@@ -22,9 +22,8 @@ describe('the rules the screens work with', () => {
     expect(effective(team, { time_zone: null }, 'Europe/London').time_zone).toBe('Europe/London');
   });
 
-  test('hidden programs: an empty list by default, last of the fields, a customer\'s list replaces the team\'s whole, and 50 at most', () => {
+  test('hidden programs: an empty list by default, a customer\'s list replaces the team\'s whole, and 50 at most', () => {
     expect(DEFAULT_DOC.hidden_programs).toEqual([]);
-    expect(FIELDS.at(-1)).toBe('hidden_programs');
     teamDoc({}).hidden_programs.push('x');
     expect(DEFAULT_DOC.hidden_programs).toEqual([]);
     const team = { ...DEFAULT_DOC, hidden_programs: ['KeePass.exe', 'Bank.exe'] };
@@ -38,16 +37,41 @@ describe('the rules the screens work with', () => {
     expect(problemWith({ ...ok, hidden_programs: Array.from({ length: 51 }, (_, i) => `p${i}`) }, ok)).toMatchObject({ key: 'rules.err_list_long' });
   });
 
+  test('kept pictures: off by default, last of the fields, a customer\'s days replace the team\'s, and the relay\'s limit holds', () => {
+    expect(DEFAULT_DOC.keep_pictures_days).toBe(0);
+    expect(FIELDS.at(-1)).toBe('keep_pictures_days');
+    expect(teamDoc({}).keep_pictures_days).toBe(0);
+    const team = { ...DEFAULT_DOC, keep_pictures_days: 60 };
+    expect(effective(team, null).keep_pictures_days).toBe(60);
+    expect(effective(team, null, 'UTC', 30).keep_pictures_days).toBe(30);
+    expect(effective(team, { keep_pictures_days: 0 }, 'UTC', 90).keep_pictures_days).toBe(0);
+    expect(effective(team, { keep_pictures_days: 7 }, 'UTC', 90).keep_pictures_days).toBe(7);
+    expect(effective(team, { restart: 'never' }, 'UTC', 90).keep_pictures_days).toBe(60);
+    expect(effective({ restart: 'never' }, null).keep_pictures_days).toBe(0);
+    expect(changedFields(team, { ...team, keep_pictures_days: 0 })).toEqual(['keep_pictures_days']);
+    const problem = (days, max = 90) => problemWith({ ...DEFAULT_DOC, keep_pictures_days: days }, DEFAULT_DOC, { keepPicturesMax: max });
+    for (const fine of [0, 1, 90]) expect(problem(fine)).toBeNull();
+    expect(problem(91)).toMatchObject({ key: 'rules.err_pictures_max', vars: { max: 90 } });
+    expect(problem(999999, null)).toBeNull();
+    for (const bad of ['', '0', 'soon', '1.5', 1.5, -1]) expect(problem(bad), String(bad)).toMatchObject({ key: 'rules.err_pictures_days' });
+    expect([0, 1, 30].map(picturesText)).toEqual(['Off', '1 day', '30 days']);
+  });
+
   test('a hidden program is a file name: a path or a bare .exe would hide nothing', () => {
     for (const ok of ['KeePass.exe', 'keepass', ' My App.exe ', 'a.b.exe']) expect(hiddenProblem(ok)).toBeNull();
     for (const bad of ['C:\\Tools\\Bank.exe', 'Tools/Bank.exe', 'Bank.exe\\', '.exe', '...', '.EXE. ']) expect(hiddenProblem(bad)).toMatchObject({ key: 'rules.err_hidden_path' });
   });
 
-  test('a team\'s save leaves out an empty hidden list, which an older relay would refuse; a customer\'s keeps it', () => {
+  test('a team\'s save leaves out an empty hidden list and pictures that are off, which an older relay would refuse; a customer\'s keeps them', () => {
     const team = { ...DEFAULT_DOC };
     expect(Object.hasOwn(docToSave(team, false), 'hidden_programs')).toBe(false);
-    expect(docToSave(team, false)).toEqual(Object.fromEntries(Object.entries(DEFAULT_DOC).filter(([k]) => k !== 'hidden_programs')));
-    expect(docToSave({ ...team, hidden_programs: ['KeePass.exe'] }, false).hidden_programs).toEqual(['KeePass.exe']);
+    expect(docToSave(team, false)).toEqual(Object.fromEntries(Object.entries(DEFAULT_DOC).filter(([k]) => k !== 'hidden_programs' && k !== 'keep_pictures_days')));
+    // Each is left out on its own.
+    const hiding = docToSave({ ...team, hidden_programs: ['KeePass.exe'] }, false);
+    expect([hiding.hidden_programs, Object.hasOwn(hiding, 'keep_pictures_days')]).toEqual([['KeePass.exe'], false]);
+    const keeping = docToSave({ ...team, keep_pictures_days: 30 }, false);
+    expect([keeping.keep_pictures_days, Object.hasOwn(keeping, 'hidden_programs')]).toEqual([30, false]);
+    expect(docToSave({ keep_pictures_days: 0 }, true)).toEqual({ keep_pictures_days: 0 });
     expect(docToSave({ hidden_programs: [] }, true)).toEqual({ hidden_programs: [] });
   });
 

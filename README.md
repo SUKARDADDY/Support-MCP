@@ -165,6 +165,7 @@ Restarting, shutting down, installing, uninstalling and closing a program each t
 - **Defaults** with nothing saved: restart, shutdown, install and uninstall need approval. Closing a program is allowed.
 - **Protected programs and folders** are never closed, uninstalled, read or written by the tools.
 - **Hidden programs** are black in every picture of a saved Windows PC, and the screen tools do not click, type in or read them. Not on a Mac, and not for commands: a `run` command can still read the screen. See [Hidden programs](docs/saved-pcs.md#hidden-programs).
+- **Kept pictures** are off by default. The relay stores no screenshot unless a team switches on kept pictures for its saved PCs, for a number of days. Nothing on the PC says that pictures are kept, so tell your customers yourself. See [Kept pictures](docs/saved-pcs.md#kept-pictures).
 - **Time zone and business hours** belong to the team. Each customer can override any field.
 - **An approval** takes a fresh code from the approver's own authenticator, works once, and is for that one action on that one PC. The customer is never asked about an action.
 - **Raw commands are not walled off.** The PC screens a `run` command for obvious attempts at a guarded action and points the agent at the tool, but a different command can still do anything under full control. The [security model](docs/security-model.md#rules-and-approvals) says exactly what is and isn't enforced.
@@ -254,7 +255,8 @@ you use it:
 - Screenshots, and the text you type, go to your AI model provider. Don't open
   a session on a screen you may not share with it. With the built-in agent the
   relay sends them to the team's own provider (see [Built-in agent](docs/built-in-agent.md)
-  for what OpenAI and Anthropic keep).
+  for what OpenAI and Anthropic keep). The relay stores no screenshot unless a team
+  switches on [kept pictures](docs/saved-pcs.md#kept-pictures) for its saved PCs.
 - Treat everything that comes back from a session as untrusted. Output, file
   contents, screenshots, window text and the machine name are all written by the
   customer's PC, and they can try to steer your AI agent. Your agent may have a shell on your own

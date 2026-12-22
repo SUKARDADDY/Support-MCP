@@ -56,6 +56,11 @@ deploy without Windows. You need Windows only to change the app: see
    file. Your organisation picks its own value: `0` keeps them forever, and a value
    that is not a whole number counts as 90. The team log is kept forever whatever
    it says. See [What the relay keeps, and for how long](security-model.md#what-the-relay-keeps-and-for-how-long).
+   It is also the most days a team may keep pictures of its saved PCs' screens
+   ([Kept pictures](security-model.md#kept-pictures)), which is off until a team switches it on. Those take
+   space: Cloudflare's free plan holds 5 GB across all objects, and a full account fails every write. At
+   60 MB a session about 80 full sessions fit at one time, which is less than one full session a day at 90
+   days and 2 to 3 a day at 30. Move to Workers Paid before a busy team switches it on.
    The file also has two Cron Triggers, both hourly. The one at minute 17 finds
    saved PCs that have not been seen for 7 days, rings connected PCs that are due
    an update, and deletes notifications older than 30 days. The one at minute 47

@@ -35,6 +35,7 @@ import { compareVersions, isMacOs, validVersion } from './release.js';
 import { deviceHooks } from './device-sessions.js';
 import { notifyStore } from './notify.js';
 import { effectiveFromRows, hoursUtc, rulesTag } from './rules.js';
+import { keepPicturesMax as keepPicturesMaxOf } from './purge.js';
 
 export const ID_RE = /^[a-z2-7]{20}$/;
 // smd1.<workspace>.<device id>.<secret>. A mismatch is 401 device_unknown.
@@ -252,11 +253,11 @@ const recordOut = ({ workspace, ...r }) => ({ ...r, fields: JSON.parse(r.fields)
 // deps: the team store (src/workspace.js), whose guarded change this builds on.
 // opts.authSecret is AUTH_SECRET: without one of MIN_SECRET_LENGTH characters
 // the pairing routes answer 503 unavailable. opts.defaultTimeZone is DEFAULT_TIME_ZONE, the zone of
-// rules that name none.
+// rules that name none. opts.keepPicturesMax is the most days pictures may be kept (KEEP_DAYS), null for no limit.
 // opts.hooks reaches the Durable Objects (src/device-sessions.js): ringing a PC's
 // doorbell, making, ending and taking over a session. Without it the store
 // changes the database and touches nothing else.
-export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTimeZone = '' } = {}) {
+export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTimeZone = '', keepPicturesMax = null } = {}) {
   const { mutate, actorContext, actorHas, actorUnchanged, and, lit } = team;
   const q = (sql, ...params) => db.prepare(sql).bind(...params);
   const notify = notifyStore(db, team);
@@ -957,7 +958,7 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
     const full = effectiveFromRows(
       dev.team_rules_doc === null ? null : { doc: dev.team_rules_doc, rev: dev.team_rules_rev },
       dev.customer_rules_doc === null ? null : { doc: dev.customer_rules_doc, rev: dev.customer_rules_rev },
-      { defaultTimeZone },
+      { defaultTimeZone, keepPicturesMax },
     );
     const mac = isMacOs(dev.os);
     const doc = { ...full, protected_folders: full.protected_folders.filter((f) => f.startsWith('/') === mac) };
@@ -1204,7 +1205,7 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
     const zone = effectiveFromRows(
       dev.team_rules_doc === null ? null : { doc: dev.team_rules_doc, rev: dev.team_rules_rev },
       dev.customer_rules_doc === null ? null : { doc: dev.customer_rules_doc, rev: dev.customer_rules_rev },
-      { defaultTimeZone },
+      { defaultTimeZone, keepPicturesMax },
     ).time_zone;
     return {
       contact: dev.owner_contact ?? '', pcName: dev.name, teamName: await team.workspaceName(slug), timeZone: zone,
@@ -1217,6 +1218,22 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
   async function pinSessionEnd(slug, deviceId, sid, expiresAt) {
     await q("UPDATE devices SET session = json_set(session, '$.expires_at', ?) WHERE workspace = ? AND id = ? AND json_extract(session, '$.id') = ?",
       expiresAt, slug, deviceId, sid).run();
+  }
+
+  // A person is about to be shown pictures a session kept: the team log's row for it, with the session's id only. The
+  // Session calls this before it answers, at most once an hour for each viewer (src/session.js logViewer). The
+  // permission is read again at commit, as for every change. Throws when the row could not be written.
+  async function picturesViewed(slug, viewer, sid) {
+    const actor = normalizeIdentity(viewer);
+    return mutate(slug, actor, async () => {
+      const ctx = await actorContext(slug, actor, 'pictures.view');
+      return {
+        entries: [{ kind: 'session_pictures_viewed', detail: sid }],
+        guard: and(actorHas(slug, actor, 'pictures.view'), actorUnchanged(slug, ctx)),
+        change: () => [],
+        result: { logged: true },
+      };
+    });
   }
 
   // ---- watching a session, and moving who drives it ---------------------------------------
@@ -1368,7 +1385,7 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
 
   return {
     sessionRule, mayInvite, handOver,
-    connect, sessionEnded, pinSessionEnd, ownerMailFacts,
+    connect, sessionEnded, pinSessionEnd, picturesViewed, ownerMailFacts,
     listRecords, getRecord, addRecord, updateRecord, removeRecord,
     listFields, addField, updateField, removeField,
     listDevices, getDevice, liveSession, updateDevice, siteMoveChangesRules, removeDevice,
@@ -1380,4 +1397,4 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
 // The device store for this deployment, from the Worker env.
 // opts.devTtlMs is the dev session-length override of the MCP address that called.
 export const devicesFromEnv = (env, team = teamFromEnv(env), { devTtlMs = 0 } = {}) =>
-  deviceStore(env.DB, team, { authSecret: env.AUTH_SECRET, hooks: deviceHooks(env, { devTtlMs }), defaultTimeZone: env.DEFAULT_TIME_ZONE });
+  deviceStore(env.DB, team, { authSecret: env.AUTH_SECRET, hooks: deviceHooks(env, { devTtlMs }), defaultTimeZone: env.DEFAULT_TIME_ZONE, keepPicturesMax: keepPicturesMaxOf(env) });

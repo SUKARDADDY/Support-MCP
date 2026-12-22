@@ -13,7 +13,8 @@
 // that name the PC (D1 only). A page is whole or it is an error: when a task, the list or a session cannot
 // be read the answer is 503, and the same cursor works again, so no export silently leaves a record out.
 // A session whose log is longer than one Session answer (EXPORT_ROWS) continues on the next page:
-// it appears again with the rows that follow.
+// it appears again with the rows that follow. The pictures a session kept are listed with its first
+// rows only, by number and time and never with their bytes.
 //
 // Erase deletes at once what the cleanup (src/purge.js) would delete later, up to ERASE_MAX tasks and
 // ERASE_MAX sessions a call, and says when more is left, which includes a record whose object could not be

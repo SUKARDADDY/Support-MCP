@@ -1,6 +1,6 @@
 // The Rules screen: who sees it and who edits, the team's rules and a customer's own over them, the fresh authenticator
 // code every save and every removal of an override needs, and what the person is told when the relay refuses.
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test } from 'vitest';
 import { GOOD_CODE, ID, device, fakeCore, relayFail, renderApp } from '../test-utils.jsx';
@@ -531,5 +531,119 @@ describe('hidden programs', () => {
     const section = await screen.findByRole('region', { name: 'Rules on this PC' });
     await within(section).findByText('KeePass.exe, Bank.exe');
     expect(within(section).getByText('Hidden programs').nextSibling).toHaveTextContent('KeePass.exe, Bank.exe');
+  });
+});
+
+describe('kept pictures', () => {
+  const CHECK = { name: 'Keep pictures of sessions on saved PCs' };
+  const teamDocWith = (fake, extra) => { fake.state.rules.team = { rev: 2, doc: { ...fake.state.rules.team.doc, ...extra }, updated_at: 1, updated_by: 'boss@example.com' }; };
+
+  test('the panel comes after Hidden programs, is off, and says its limits; a team saves a number of days', async () => {
+    const fake = fakeWith(MANAGER);
+    const user = await openRules(fake);
+    const field = group('Keep pictures');
+    expect(group('Hidden programs').compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(field).getByText(/Saved PCs only, not one-off links\. From a Mac only while no program is hidden\./)).toBeInTheDocument();
+    expect(within(field).getByText(/Off stops new pictures\. Earlier ones are deleted on their dates\./)).toBeInTheDocument();
+    expect(within(field).getByText('Nothing on the PC says that pictures are kept.')).toBeInTheDocument();
+    expect(within(field).getByRole('checkbox', CHECK)).not.toBeChecked();
+    expect(within(field).queryByLabelText('Days to keep them')).not.toBeInTheDocument();
+    await user.click(within(field).getByRole('checkbox', CHECK));
+    const days = within(field).getByLabelText('Days to keep them');
+    expect(days).toHaveValue('30');
+    expect(within(field).getByText('At most 90, the days this relay keeps records.')).toBeInTheDocument();
+    await user.clear(days);
+    expect(within(field).getByRole('checkbox', CHECK)).toBeChecked(); // an empty field is not off
+    await user.type(days, '14');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await enterCode(user, 'Save the rules', GOOD_CODE, 'Save');
+    await screen.findByText('Rules saved.');
+    expect(savesOf(fake)[0].doc.keep_pictures_days).toBe(14);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+    expect(within(group('Keep pictures')).getByLabelText('Days to keep them')).toHaveValue('14');
+  });
+
+  test('a number above the relay\'s limit, or none at all, is told before a code is asked for', async () => {
+    const fake = fakeWith(MANAGER);
+    const user = await openRules(fake);
+    await user.click(screen.getByRole('checkbox', CHECK));
+    const days = screen.getByLabelText('Days to keep them');
+    for (const [typed, message] of [['91', 'This relay keeps pictures for at most 90 days. Pick a smaller number.'], ['0', /as a whole number from 1, or switch them off/], ['soon', /as a whole number from 1/]]) {
+      await user.clear(days);
+      await user.type(days, typed);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    }
+    expect(savesOf(fake)).toEqual([]);
+  });
+
+  test('no longest is shown when the relay has none, or is older and does not send it; a short one is where the panel starts', async () => {
+    for (const max of [null, undefined]) {
+      const fake = fakeWith(MANAGER);
+      fake.state.rules.keepPicturesMax = max;
+      const user = await openRules(fake);
+      await user.click(screen.getByRole('checkbox', CHECK));
+      expect(screen.getByLabelText('Days to keep them')).toHaveValue('30');
+      expect(screen.queryByText(/At most .* the days this relay keeps records/)).not.toBeInTheDocument();
+      cleanup();
+    }
+    const fake = fakeWith(MANAGER);
+    fake.state.rules.keepPicturesMax = 7;
+    const user = await openRules(fake);
+    await user.click(screen.getByRole('checkbox', CHECK));
+    expect(screen.getByLabelText('Days to keep them')).toHaveValue('7');
+  });
+
+  test('a team\'s save leaves the field out while it is off, also when it was just switched off', async () => {
+    const fake = fakeWith(MANAGER);
+    const user = await openRules(fake);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Restart the PC' }), 'never');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await enterCode(user, 'Save the rules', GOOD_CODE, 'Save');
+    await waitFor(() => expect(savesOf(fake)).toHaveLength(1));
+    expect(Object.hasOwn(savesOf(fake)[0].doc, 'keep_pictures_days')).toBe(false);
+    cleanup();
+    const on = fakeWith(MANAGER);
+    teamDocWith(on, { keep_pictures_days: 30 });
+    const user2 = await openRules(on);
+    await user2.click(screen.getByRole('checkbox', CHECK));
+    await user2.click(screen.getByRole('button', { name: 'Save' }));
+    await enterCode(user2, 'Save the rules', GOOD_CODE, 'Save');
+    await waitFor(() => expect(savesOf(on)).toHaveLength(1));
+    expect(Object.hasOwn(savesOf(on)[0].doc, 'keep_pictures_days')).toBe(false);
+  });
+
+  test('off for one customer: the customer\'s document says 0, and the rules in force follow', async () => {
+    const fake = fakeWith(MANAGER);
+    teamDocWith(fake, { keep_pictures_days: 30 });
+    const user = await openRules(fake);
+    await user.selectOptions(screen.getByLabelText('Rules for'), CUSTOMER);
+    await screen.findByText(/Each field is the team's unless you change it for Hadar Bakery Ltd/);
+    const field = group('Keep pictures');
+    expect(within(field).getByText("The team's value: 30 days")).toBeInTheDocument();
+    const force = screen.getByRole('region', { name: 'Rules in force for Hadar Bakery Ltd' });
+    expect(within(force).getByText('Keep pictures').nextSibling).toHaveTextContent('30 days');
+    await user.click(within(field).getByRole('checkbox', { name: 'Same as team' }));
+    await user.click(within(field).getByRole('checkbox', CHECK));
+    expect(within(force).getByText('Keep pictures').nextSibling).toHaveTextContent('Off');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await enterCode(user, 'Save the rules', GOOD_CODE, 'Save');
+    await screen.findByText('Rules saved.');
+    expect(savesOf(fake)).toEqual([{ method: 'PATCH', customerId: CUSTOMER, rev: 0, code: GOOD_CODE, doc: { keep_pictures_days: 0 } }]);
+  });
+
+  test('Rules on this PC says how long pictures are kept: the days in force, or Off', async () => {
+    for (const [days, max, text] of [[90, 30, '30 days'], [0, 90, 'Off']]) {
+      const fake = fakeWith(READER);
+      fake.state.rules.keepPicturesMax = max;
+      teamDocWith(fake, { keep_pictures_days: days });
+      renderApp(fake);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /Front counter/ }));
+      const section = await screen.findByRole('region', { name: 'Rules on this PC' });
+      expect((await within(section).findByText('Keep pictures')).nextSibling).toHaveTextContent(text);
+      cleanup();
+    }
   });
 });
