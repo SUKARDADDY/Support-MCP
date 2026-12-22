@@ -1,0 +1,553 @@
+{
+  "_readme": "Cases of the rules fields added after test/fixtures/rules-cases.json, which the Mac client reads and which stays as it was. Same shapes as that file's \"validate\" and \"effective\" cases, run by the relay (test/rules.test.js). hidden_programs: the programs a saved Windows PC blacks out in its pictures and will not let anyone click, type in or read; at most 50 entries of 1 to 100 characters, trimmed, repeats in any case dropped, [] by default, last in the field order. A customer override's list replaces the team's whole.",
+  "validate": [
+    {
+      "name": "hidden: a team document without the field hides nothing",
+      "scope": "team",
+      "doc": {},
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": []
+      }
+    },
+    {
+      "name": "hidden: a list of program names is kept in order, last in the document",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "KeePass.exe",
+          "outlook"
+        ],
+        "protected_programs": [
+          "Sage"
+        ]
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [
+          "Sage"
+        ],
+        "protected_folders": [],
+        "hidden_programs": [
+          "KeePass.exe",
+          "outlook"
+        ]
+      }
+    },
+    {
+      "name": "hidden: entries are trimmed and repeats in any case dropped",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          " KeePass.exe ",
+          "keepass.EXE",
+          "Bank"
+        ]
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [
+          "KeePass.exe",
+          "Bank"
+        ]
+      }
+    },
+    {
+      "name": "hidden: 50 entries are fine",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "p0.exe",
+          "p1.exe",
+          "p2.exe",
+          "p3.exe",
+          "p4.exe",
+          "p5.exe",
+          "p6.exe",
+          "p7.exe",
+          "p8.exe",
+          "p9.exe",
+          "p10.exe",
+          "p11.exe",
+          "p12.exe",
+          "p13.exe",
+          "p14.exe",
+          "p15.exe",
+          "p16.exe",
+          "p17.exe",
+          "p18.exe",
+          "p19.exe",
+          "p20.exe",
+          "p21.exe",
+          "p22.exe",
+          "p23.exe",
+          "p24.exe",
+          "p25.exe",
+          "p26.exe",
+          "p27.exe",
+          "p28.exe",
+          "p29.exe",
+          "p30.exe",
+          "p31.exe",
+          "p32.exe",
+          "p33.exe",
+          "p34.exe",
+          "p35.exe",
+          "p36.exe",
+          "p37.exe",
+          "p38.exe",
+          "p39.exe",
+          "p40.exe",
+          "p41.exe",
+          "p42.exe",
+          "p43.exe",
+          "p44.exe",
+          "p45.exe",
+          "p46.exe",
+          "p47.exe",
+          "p48.exe",
+          "p49.exe"
+        ]
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [
+          "p0.exe",
+          "p1.exe",
+          "p2.exe",
+          "p3.exe",
+          "p4.exe",
+          "p5.exe",
+          "p6.exe",
+          "p7.exe",
+          "p8.exe",
+          "p9.exe",
+          "p10.exe",
+          "p11.exe",
+          "p12.exe",
+          "p13.exe",
+          "p14.exe",
+          "p15.exe",
+          "p16.exe",
+          "p17.exe",
+          "p18.exe",
+          "p19.exe",
+          "p20.exe",
+          "p21.exe",
+          "p22.exe",
+          "p23.exe",
+          "p24.exe",
+          "p25.exe",
+          "p26.exe",
+          "p27.exe",
+          "p28.exe",
+          "p29.exe",
+          "p30.exe",
+          "p31.exe",
+          "p32.exe",
+          "p33.exe",
+          "p34.exe",
+          "p35.exe",
+          "p36.exe",
+          "p37.exe",
+          "p38.exe",
+          "p39.exe",
+          "p40.exe",
+          "p41.exe",
+          "p42.exe",
+          "p43.exe",
+          "p44.exe",
+          "p45.exe",
+          "p46.exe",
+          "p47.exe",
+          "p48.exe",
+          "p49.exe"
+        ]
+      }
+    },
+    {
+      "name": "hidden: 51 entries are too many",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "p0.exe",
+          "p1.exe",
+          "p2.exe",
+          "p3.exe",
+          "p4.exe",
+          "p5.exe",
+          "p6.exe",
+          "p7.exe",
+          "p8.exe",
+          "p9.exe",
+          "p10.exe",
+          "p11.exe",
+          "p12.exe",
+          "p13.exe",
+          "p14.exe",
+          "p15.exe",
+          "p16.exe",
+          "p17.exe",
+          "p18.exe",
+          "p19.exe",
+          "p20.exe",
+          "p21.exe",
+          "p22.exe",
+          "p23.exe",
+          "p24.exe",
+          "p25.exe",
+          "p26.exe",
+          "p27.exe",
+          "p28.exe",
+          "p29.exe",
+          "p30.exe",
+          "p31.exe",
+          "p32.exe",
+          "p33.exe",
+          "p34.exe",
+          "p35.exe",
+          "p36.exe",
+          "p37.exe",
+          "p38.exe",
+          "p39.exe",
+          "p40.exe",
+          "p41.exe",
+          "p42.exe",
+          "p43.exe",
+          "p44.exe",
+          "p45.exe",
+          "p46.exe",
+          "p47.exe",
+          "p48.exe",
+          "p49.exe",
+          "p50.exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs holds at most 50 entries"
+    },
+    {
+      "name": "hidden: 100 characters are fine",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      }
+    },
+    {
+      "name": "hidden: a name over 100 characters",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be 1 to 100 characters"
+    },
+    {
+      "name": "hidden: an empty name",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "  "
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be 1 to 100 characters"
+    },
+    {
+      "name": "hidden: a name with a control character",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "a\u0007b"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must not contain control characters"
+    },
+    {
+      "name": "hidden: a Windows path would match no process",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "C:\\Tools\\KeePass.exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be a program's file name such as KeePass.exe, not a path"
+    },
+    {
+      "name": "hidden: a path with / too",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          "Tools/KeePass.exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be a program's file name such as KeePass.exe, not a path"
+    },
+    {
+      "name": "hidden: a bare .exe names nothing",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          ".exe"
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be a program's file name such as KeePass.exe, not a path"
+    },
+    {
+      "name": "hidden: entries must be text",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": [
+          5
+        ]
+      },
+      "ok": false,
+      "error": "hidden_programs entries must be text"
+    },
+    {
+      "name": "hidden: the field must be a list",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": "KeePass.exe"
+      },
+      "ok": false,
+      "error": "hidden_programs must be a list"
+    },
+    {
+      "name": "hidden: null is not a list",
+      "scope": "team",
+      "doc": {
+        "hidden_programs": null
+      },
+      "ok": false,
+      "error": "hidden_programs must be a list"
+    },
+    {
+      "name": "hidden: an override keeps only what it sends",
+      "scope": "override",
+      "doc": {
+        "hidden_programs": [
+          "Bank.exe"
+        ]
+      },
+      "ok": true,
+      "normalized": {
+        "hidden_programs": [
+          "Bank.exe"
+        ]
+      }
+    },
+    {
+      "name": "hidden: an override may send an empty list",
+      "scope": "override",
+      "doc": {
+        "hidden_programs": []
+      },
+      "ok": true,
+      "normalized": {
+        "hidden_programs": []
+      }
+    },
+    {
+      "name": "hidden: an override without the field leaves it out",
+      "scope": "override",
+      "doc": {
+        "restart": "never"
+      },
+      "ok": true,
+      "normalized": {
+        "restart": "never"
+      }
+    }
+  ],
+  "effective": [
+    {
+      "name": "hidden: no rows hide nothing",
+      "team": null,
+      "customer": null,
+      "default_time_zone": "",
+      "rev": 0,
+      "expect": {
+        "rev": 0,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": []
+      }
+    },
+    {
+      "name": "hidden: the team's list is in force",
+      "team": {
+        "hidden_programs": [
+          "KeePass.exe"
+        ]
+      },
+      "customer": null,
+      "default_time_zone": "",
+      "rev": 3,
+      "expect": {
+        "rev": 3,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [
+          "KeePass.exe"
+        ]
+      }
+    },
+    {
+      "name": "hidden: a customer's list replaces the team's whole",
+      "team": {
+        "hidden_programs": [
+          "KeePass.exe",
+          "Bank.exe"
+        ]
+      },
+      "customer": {
+        "hidden_programs": [
+          "Sage.exe"
+        ]
+      },
+      "default_time_zone": "",
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [
+          "Sage.exe"
+        ]
+      }
+    },
+    {
+      "name": "hidden: a customer's empty list hides nothing for that customer",
+      "team": {
+        "hidden_programs": [
+          "KeePass.exe"
+        ]
+      },
+      "customer": {
+        "hidden_programs": []
+      },
+      "default_time_zone": "",
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": []
+      }
+    },
+    {
+      "name": "hidden: a customer that does not set the list keeps the team's",
+      "team": {
+        "hidden_programs": [
+          "KeePass.exe"
+        ]
+      },
+      "customer": {
+        "restart": "never"
+      },
+      "default_time_zone": "",
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "never",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [
+          "KeePass.exe"
+        ]
+      }
+    }
+  ]
+}

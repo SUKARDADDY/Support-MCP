@@ -44,9 +44,9 @@ using Shapes = System.Windows.Shapes;
 // Fully qualified, so no System.Reflection using brings new type names into scope.
 [assembly: System.Reflection.AssemblyTitle("Support-MCP")]
 [assembly: System.Reflection.AssemblyProduct("Support-MCP")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.1.0")]
 
 namespace SupportMcp {
     public static class SupportAccess {
@@ -106,7 +106,7 @@ namespace SupportMcp {
     public static class Wire {
         public const string Footer = "SUPPORTMCPCFG1";
         // The release version, sent in the hello. The hello's "agent" field stays the protocol generation.
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public static Dictionary<string, object> Map(params object[] pairs) {
             var d = new Dictionary<string, object>();
             for (int i = 0; i < pairs.Length; i += 2) d[(string)pairs[i]] = pairs[i + 1];
@@ -546,6 +546,10 @@ namespace SupportMcp {
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
         [DllImport("user32.dll")] public static extern bool EnumDesktopWindows(IntPtr desktop, WindowProc proc, IntPtr data);
+        [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, WindowProc proc, IntPtr data);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
+        // Windows Vista and later. DWMWA_CLOAKED (14) exists from Windows 8 on: Hiding.Cloaked asks only there.
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
         [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);
         [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hook);
@@ -605,6 +609,149 @@ namespace SupportMcp {
         }
     }
 
+    // ---- Hidden programs -------------------------------------------------------------------------------------------
+    // A saved PC's team may name programs to hide (the rules' hidden_programs). Every picture has their windows blacked
+    // out before it leaves the PC, and the screen tools refuse to click, type in or read them. The black area is worked
+    // out from the top-level windows in z-order: each hidden window's rectangle, minus the solid windows above it. Only
+    // a window that is not layered, not transparent and not drawn by DirectComposition counts as solid, since any other
+    // may let what is under it show. Each solid window is shrunk by Margin first: rounded corners and the invisible
+    // resize borders of Windows 10 and 11 show what is under a window near its edge. The windows are listed before and
+    // after the capture and both areas are blacked out, so a window that moved in between is still covered. When the
+    // list cannot be read no picture is sent. A command run on the PC is not covered: it can read the screen itself.
+
+    // One top-level window as the black-out sees it: its rectangle in physical pixels, whether it is solid, and the
+    // processes of the window and of its child windows (a Store app draws in a child window of a host process).
+    public sealed class HideWindow {
+        public Gdi.Rectangle Rect; public bool Solid; public readonly List<int> Pids = new List<int>();
+    }
+
+    public static class Hiding {
+        public const int Margin = 16;
+        // WS_EX_TRANSPARENT, WS_EX_LAYERED and WS_EX_NOREDIRECTIONBITMAP: windows that may show what is under them.
+        const int SeeThrough = 0x20 | 0x80000 | 0x200000;
+        // The end of every refusal of a hidden window: "that spot is in a program the team's rules hide".
+        public const string Refused = "the team's rules hide";
+
+        // The hide list of a rules document, as program keys (Rules.ProgramKey), each once.
+        public static List<string> Keys(RulesDoc d) {
+            var keys = new List<string>();
+            foreach (string name in d.Hidden) { string k = Rules.ProgramKey(name); if (k.Length > 0 && !keys.Contains(k)) keys.Add(k); }
+            return keys;
+        }
+        // A screen frame as a saved PC's service hands it to the helper: a copy with the hide list in force now, so a
+        // list the relay put in the frame never counts.
+        public static Dictionary<string, object> WithHide(Dictionary<string, object> frame, RulesDoc d) {
+            var copy = new Dictionary<string, object>(frame); copy["hide"] = Keys(d); return copy;
+        }
+        // The hide list of a frame that reached the helper. Anything that is not a list of text hides nothing more.
+        public static string[] FromFrame(Dictionary<string, object> frame) {
+            var keys = new List<string>(); object list;
+            if (frame.TryGetValue("hide", out list) && list is System.Collections.ArrayList)
+                foreach (object o in (System.Collections.ArrayList)list) { string k = Rules.ProgramKey(o as string); if (k.Length > 0 && !keys.Contains(k)) keys.Add(k); }
+            return keys.ToArray();
+        }
+
+        // Whether a window belongs to a hidden program. keyOf gives a process's program key, "" when the process has
+        // exited, or null when it runs but its name cannot be read, which counts as hidden.
+        public static bool IsHidden(HideWindow w, string[] keys, Func<int, string> keyOf) {
+            if (keys == null || keys.Length == 0) return false;
+            foreach (int pid in w.Pids) {
+                string k = keyOf(pid);
+                if (k == null || (k.Length > 0 && Array.IndexOf(keys, k) >= 0)) return true;
+            }
+            return false;
+        }
+        // The area to black out, in physical pixels: each hidden window minus the solid windows above it. topFirst is in
+        // z-order, the top window first. The caller disposes the region.
+        public static Gdi.Region Area(List<HideWindow> topFirst, string[] keys, Func<int, string> keyOf) {
+            var area = new Gdi.Region(); area.MakeEmpty();
+            if (keys == null || keys.Length == 0) return area;
+            using (var cover = new Gdi.Region()) {
+                cover.MakeEmpty();
+                foreach (var w in topFirst) {
+                    if (w.Rect.Width <= 0 || w.Rect.Height <= 0) continue;
+                    if (IsHidden(w, keys, keyOf)) using (var part = new Gdi.Region(w.Rect)) { part.Exclude(cover); area.Union(part); }
+                    var inner = Gdi.Rectangle.Inflate(w.Rect, -Margin, -Margin);
+                    if (w.Solid && inner.Width > 0 && inner.Height > 0) cover.Union(inner);
+                }
+            }
+            return area;
+        }
+        // Paints area black on a capture of region (both in physical pixels; region's corner may be negative).
+        public static void Blackout(Gdi.Bitmap capture, Gdi.Region area, Gdi.Rectangle region) {
+            using (var shifted = area.Clone()) using (var g = Gdi.Graphics.FromImage(capture)) {
+                shifted.Translate(-region.X, -region.Y);
+                g.FillRegion(Gdi.Brushes.Black, shifted);
+            }
+        }
+
+        // A process's program key, read once per listing: "" for one that has exited, null for one whose name cannot be read.
+        public static Func<int, string> KeyLookup() {
+            Dictionary<int, string> names = null;
+            return delegate(int pid) {
+                if (names == null) {
+                    names = new Dictionary<int, string>();
+                    foreach (var p in Process.GetProcesses()) { try { names[p.Id] = Rules.ProgramKey(p.ProcessName); } catch (Exception) { names[p.Id] = null; } finally { p.Dispose(); } }
+                }
+                string k; if (names.TryGetValue(pid, out k)) return k;
+                k = KeyOf(pid); names[pid] = k; return k;
+            };
+        }
+        static string KeyOf(int pid) {
+            try { using (var p = Process.GetProcessById(pid)) return Rules.ProgramKey(p.ProcessName); }
+            catch (ArgumentException) { return ""; } // it has exited
+            catch (Exception) { return null; }
+        }
+        // Cloaked windows (another virtual desktop, a suspended Store app) are not drawn. Windows 7 has no such state, and
+        // its DWM may be off, so the call is made only on Windows 8 and later and any failure means not cloaked.
+        static readonly bool canCloak = Environment.OSVersion.Version >= new Version(6, 2);
+        static bool Cloaked(IntPtr window) {
+            if (!canCloak) return false;
+            try { int value; return Win.DwmGetWindowAttribute(window, 14, out value, 4) == 0 && value != 0; }
+            catch (DllNotFoundException) { return false; } catch (EntryPointNotFoundException) { return false; }
+        }
+        static void AddChildren(IntPtr window, HideWindow w) {
+            Win.EnumChildWindows(window, delegate(IntPtr child, IntPtr data) {
+                uint pid; if (Win.GetWindowThreadProcessId(child, out pid) != 0 && !w.Pids.Contains((int)pid)) w.Pids.Add((int)pid);
+                return true;
+            }, IntPtr.Zero);
+        }
+        // The drawn top-level windows of this thread's desktop, the top one first. Throws ScreenError when the list
+        // cannot be read.
+        public static List<HideWindow> TopWindows() {
+            var list = new List<HideWindow>(); bool failed = false;
+            bool ok = Win.EnumDesktopWindows(Win.GetThreadDesktop(Win.GetCurrentThreadId()), delegate(IntPtr window, IntPtr data) {
+                if (!Win.IsWindowVisible(window) || Win.IsIconic(window) || Cloaked(window)) return true;
+                uint pid; if (Win.GetWindowThreadProcessId(window, out pid) == 0) return true; // gone since it was listed
+                Win.Rc rc;
+                if (!Win.GetWindowRect(window, out rc)) { if (Win.IsWindow(window)) failed = true; return true; }
+                var w = new HideWindow { Rect = Gdi.Rectangle.FromLTRB(rc.L, rc.T, rc.R, rc.B), Solid = (Win.GetWindowLong(window, -20) & SeeThrough) == 0 };
+                w.Pids.Add((int)pid); AddChildren(window, w);
+                list.Add(w); return true;
+            }, IntPtr.Zero);
+            if (!ok || failed) throw new ScreenError("cannot list the windows the team's rules hide; no picture is sent");
+            return list;
+        }
+        // The area to black out now. Any failure is a ScreenError, so no picture is sent.
+        public static Gdi.Region Now(string[] keys) {
+            try { return Area(TopWindows(), keys, KeyLookup()); }
+            catch (ScreenError) { throw; }
+            catch (Exception) { throw new ScreenError("cannot list the windows the team's rules hide; no picture is sent"); }
+        }
+        // Whether a top-level window (or one of its child windows) belongs to a hidden program.
+        public static bool HiddenWindow(IntPtr window, string[] keys) {
+            if (keys == null || keys.Length == 0 || window == IntPtr.Zero) return false;
+            var w = new HideWindow(); uint pid; Win.GetWindowThreadProcessId(window, out pid); w.Pids.Add((int)pid); AddChildren(window, w);
+            return IsHidden(w, keys, KeyLookup());
+        }
+        // Whether a process is a hidden program (ui_act's element).
+        public static bool HiddenProcess(int pid, string[] keys) {
+            if (keys == null || keys.Length == 0) return false;
+            var w = new HideWindow(); w.Pids.Add(pid);
+            return IsHidden(w, keys, KeyLookup());
+        }
+    }
+
     // Capture, input and UI Automation for one screen operation at a time, all in the user's own process.
     public sealed class Screen : IDisposable {
         public const string PauseText = "customer is using the PC; try again in a few seconds";
@@ -621,6 +768,9 @@ namespace SupportMcp {
         // customer's input (then the pause does not apply), and Step runs between the steps of an input.
         public static volatile bool Full;
         internal static volatile int[] OwnPids = new int[0];
+        // The program keys the team's rules hide on a saved PC (the helper sets them for each operation from the frame's
+        // "hide"); empty for a one-off session. Shot blacks them out, and the input and UI Automation guards refuse them.
+        internal static volatile string[] Hide = new string[0];
         public Func<bool> Blocked;
         public Action Step;
         string watchDesktop;
@@ -793,21 +943,28 @@ namespace SupportMcp {
             if (!ok) { bmp.Dispose(); throw new ScreenError("cannot capture the screen; Windows may be locked"); }
             return bmp;
         }
-        // A region in physical pixels, scaled down to fit 1280x800 and encoded under 700,000 base64 characters.
+        // A region in physical pixels, scaled down to fit 1280x800 and encoded under 700,000 base64 characters. The hidden
+        // programs' windows are blacked out first, as they were listed before and after the capture (see Hiding).
         static Dictionary<string, object> Shot(Gdi.Rectangle region) {
-            int w, h, quality; ScreenMath.Fit(region.Width, region.Height, out w, out h);
+            string[] hide = Hide;
+            using (var before = hide.Length > 0 ? Hiding.Now(hide) : null)
             using (var full = Grab(region)) {
-                var shown = full;
-                if (w != region.Width || h != region.Height) {
-                    shown = new Gdi.Bitmap(w, h, Img.PixelFormat.Format24bppRgb);
-                    using (var g = Gdi.Graphics.FromImage(shown)) {
-                        g.InterpolationMode = Gdi.Drawing2D.InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = Gdi.Drawing2D.PixelOffsetMode.HighQuality;
-                        g.DrawImage(full, new Gdi.Rectangle(0, 0, w, h), 0, 0, region.Width, region.Height, Gdi.GraphicsUnit.Pixel);
-                    }
-                }
-                try { return Wire.Map("image_b64", Convert.ToBase64String(JpegFit.Encode(shown, 700000, out quality)), "mime", "image/jpeg", "width", w, "height", h); }
-                finally { if (shown != full) shown.Dispose(); }
+                if (before != null) using (var after = Hiding.Now(hide)) { before.Union(after); Hiding.Blackout(full, before, region); }
+                return Encode(full, region);
             }
+        }
+        static Dictionary<string, object> Encode(Gdi.Bitmap full, Gdi.Rectangle region) {
+            int w, h, quality; ScreenMath.Fit(region.Width, region.Height, out w, out h);
+            var shown = full;
+            if (w != region.Width || h != region.Height) {
+                shown = new Gdi.Bitmap(w, h, Img.PixelFormat.Format24bppRgb);
+                using (var g = Gdi.Graphics.FromImage(shown)) {
+                    g.InterpolationMode = Gdi.Drawing2D.InterpolationMode.HighQualityBicubic; g.PixelOffsetMode = Gdi.Drawing2D.PixelOffsetMode.HighQuality;
+                    g.DrawImage(full, new Gdi.Rectangle(0, 0, w, h), 0, 0, region.Width, region.Height, Gdi.GraphicsUnit.Pixel);
+                }
+            }
+            try { return Wire.Map("image_b64", Convert.ToBase64String(JpegFit.Encode(shown, 700000, out quality)), "mime", "image/jpeg", "width", w, "height", h); }
+            finally { if (shown != full) shown.Dispose(); }
         }
 
         static bool Owns(IntPtr window) { uint pid; Win.GetWindowThreadProcessId(window, out pid); return OwnsPid((int)pid); }
@@ -844,6 +1001,7 @@ namespace SupportMcp {
             IntPtr fg = Win.GetForegroundWindow();
             if (fg == seen) return;
             if (fg != IntPtr.Zero && Owns(fg)) throw new ScreenError("the support window has the keyboard focus; click another window first");
+            if (Hiding.HiddenWindow(fg, Hide)) throw new ScreenError("the window with the keyboard focus is a program " + Hiding.Refused + "; click another window first");
             NotElevated(fg);
             seen = fg;
         }
@@ -926,6 +1084,7 @@ namespace SupportMcp {
         static void Target(int px, int py) {
             IntPtr hit = Win.WindowFromPoint(new Gdi.Point(px, py)), root = hit == IntPtr.Zero ? IntPtr.Zero : Win.GetAncestor(hit, 2);
             if (root != IntPtr.Zero && Owns(root)) throw new ScreenError("that spot is the support window; use another spot");
+            if (Hiding.HiddenWindow(root, Hide)) throw new ScreenError("that spot is in a program " + Hiding.Refused + "; use another spot");
             NotElevated(root);
         }
         void Click(View v, int x, int y, string button, int count, WaitHandle stop) {
@@ -995,6 +1154,7 @@ namespace SupportMcp {
             IntPtr fg = Win.GetForegroundWindow();
             if (fg == IntPtr.Zero) throw new ScreenError("no window is in the foreground");
             if (Owns(fg)) throw new ScreenError("the foreground window is the support window");
+            if (Hiding.HiddenWindow(fg, Hide)) throw new ScreenError("the foreground window is a program " + Hiding.Refused);
             var cache = new CacheRequest { TreeScope = TreeScope.Element };
             foreach (var p in new AutomationProperty[] { AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.BoundingRectangleProperty, AutomationElement.IsOffscreenProperty, AutomationElement.IsKeyboardFocusableProperty, AutomationElement.IsInvokePatternAvailableProperty, AutomationElement.IsValuePatternAvailableProperty, AutomationElement.IsTogglePatternAvailableProperty, AutomationElement.IsExpandCollapsePatternAvailableProperty, AutomationElement.IsSelectionItemPatternAvailableProperty, AutomationElement.IsEnabledProperty }) cache.Add(p);
             cache.Add(ValuePattern.IsReadOnlyProperty); cache.Add(ExpandCollapsePattern.ExpandCollapseStateProperty);
@@ -1037,6 +1197,7 @@ namespace SupportMcp {
             var e = list[n - 1];
             try {
                 if (OwnsPid(e.Current.ProcessId)) throw new ScreenError("that element belongs to the support window");
+                if (Hiding.HiddenProcess(e.Current.ProcessId, Hide)) throw new ScreenError("that element belongs to a program " + Hiding.Refused);
                 Func<AutomationPattern, object> pattern = delegate(AutomationPattern p) {
                     object o; if (!e.TryGetCurrentPattern(p, out o)) throw new ScreenError("element " + n + " does not support " + verb); return o;
                 };
@@ -1435,7 +1596,7 @@ namespace SupportMcp {
                             bool full = Full != null, system = full && !Full.Limited, canFull = system || (CanElevate && ScreenAllowed);
                             var welcome = Send(Wire.Map("type", "hello", "machine", Environment.MachineName, "user", full ? Full.UserName : Environment.UserName,
                                 "ps", PowerShellVersion(), "agent", "windows-app-2", "version", Wire.Version, "elevated", system || (!full && SupportAccess.IsAdministrator()),
-                                "caps", canFull ? new string[] { "screen", "uia", "lanes", "full" } : ScreenAllowed ? new string[] { "screen", "uia", "lanes" } : new string[] { "lanes" },
+                                "caps", canFull ? new string[] { "screen", "uia", "lanes", "full", "redact" } : ScreenAllowed ? new string[] { "screen", "uia", "lanes", "redact" } : new string[] { "lanes", "redact" },
                                 "control", system ? "full" : "normal"), false, false);
                             if (Wire.Text(welcome, "type") != "welcome") throw new InvalidDataException("Invalid support handshake.");
                             generation = Wire.Number(welcome, "generation");
@@ -1543,6 +1704,8 @@ namespace SupportMcp {
         // The same defaults as DEFAULT_RULES in src/rules.js, used before the first answer arrives.
         public string Restart = "approve", Shutdown = "approve", Install = "approve", Uninstall = "approve", Close = "allow";
         public List<string> Programs = new List<string>(), Folders = new List<string>();
+        // hidden_programs: the programs blacked out in pictures and refused to the screen tools (see Hiding).
+        public List<string> Hidden = new List<string>();
         // The value of one guarded action. An action this app does not know counts as never.
         public string Of(string action) {
             if (action == "restart") return Restart;
@@ -1712,6 +1875,9 @@ namespace SupportMcp {
             if (!ActionValue(m, "close_program", out s)) return null; d.Close = s;
             var programs = ReadList(m, "protected_programs", ProgramMax); if (programs == null) return null; d.Programs = programs;
             var folders = ReadList(m, "protected_folders", FolderMax); if (folders == null) return null; d.Folders = folders;
+            // A relay before 1.1.0 sends no hide list, and a device.json from 1.0.0 has none: both hide nothing. A list of
+            // the wrong type or size fails the whole document, as the other lists do.
+            if (m.ContainsKey("hidden_programs")) { var hidden = ReadList(m, "hidden_programs", ProgramMax); if (hidden == null) return null; d.Hidden = hidden; }
             return d;
         }
         static Hours ReadHours(Dictionary<string, object> body) {
@@ -1743,7 +1909,7 @@ namespace SupportMcp {
         // The document as device.json keeps it (the same fields Parse reads back).
         public static Dictionary<string, object> ToMap(RulesDoc d) {
             return Wire.Map("rev", d.Rev, "time_zone", null, "hours", null, "restart", d.Restart, "shutdown", d.Shutdown, "install", d.Install, "uninstall", d.Uninstall,
-                "close_program", d.Close, "protected_programs", new List<string>(d.Programs), "protected_folders", new List<string>(d.Folders));
+                "close_program", d.Close, "protected_programs", new List<string>(d.Programs), "protected_folders", new List<string>(d.Folders), "hidden_programs", new List<string>(d.Hidden));
         }
 
         // ---- names and paths (the same as src/rules.js) --------------------------------------------------------------
@@ -1960,7 +2126,8 @@ namespace SupportMcp {
         // The one check at the top of Client.Execute for a saved PC's session. Returns null to go ahead, else the refusal
         // as the result's error. A frame whose rules_tag differs from the stored one first gets a check-in it waits on (at
         // most CatchUpMs), and is decided with the new rules or refused rules_stale. An action that needs approval must
-        // carry approved_by. Raw run commands get the screen only (RunScreen). A one-off session (ruled null) refuses the
+        // carry approved_by. Raw run commands get the screen only (RunScreen). A screen frame only needs the current hide
+        // list, which the service then hands to the helper (Hiding.WithHide). A one-off session (ruled null) refuses the
         // frames that exist for saved PCs only.
         public static string Check(IRuled ruled, bool limited, Dictionary<string, object> frame, WaitHandle stop) {
             string type = Wire.Text(frame, "type");
@@ -1971,6 +2138,14 @@ namespace SupportMcp {
                 RulesState.View current = ruled.State.Now(); string seen = Wire.Text(frame, "rules_tag");
                 if (seen.Length > 0 && seen != current.Tag) { ruled.CatchUp(CatchUpMs, stop); current = ruled.State.Now(); }
                 return RunScreen.Check(Wire.Text(frame, "command"), current.Doc);
+            }
+            if (type == "screen" || type == "control") {
+                // The hide list must be the team's current one before anything is shown or touched: a frame that carries
+                // another tag first gets a check-in, and is refused when the PC still does not have those rules.
+                string seen = Wire.Text(frame, "rules_tag");
+                if (seen.Length == 0 || seen == ruled.State.Now().Tag) return null;
+                ruled.CatchUp(CatchUpMs, stop);
+                return seen == ruled.State.Now().Tag ? null : Err("rules_stale", "this PC could not get the team's current rules in time; try again");
             }
             string action, program = null, path = null, sub = Wire.Text(frame, "action");
             long delayS = 0; Programs.Installed found = null;
@@ -3946,6 +4121,7 @@ namespace SupportMcp {
             var pids = new List<int>(); object list;
             if (frame.TryGetValue("own_pids", out list) && list is System.Collections.ArrayList) foreach (object o in (System.Collections.ArrayList)list) if (o is int) pids.Add((int)o);
             Screen.OwnPids = pids.ToArray();
+            Screen.Hide = Hiding.FromFrame(frame);
             var a = frame.ContainsKey("action") ? frame["action"] as Dictionary<string, object> : null;
             if (blocker == null) return OnInputDesktop(delegate { screen.Rearm(); return screen.Run(frame, stop); }); // limited: Screen.Run refuses block_input
             if (a != null && Wire.Text(a, "name") == "block_input") return blocker.Set(Wire.Flag(a, "on"), a.ContainsKey("minutes") ? Wire.Number(a, "minutes") : 10);
@@ -4176,7 +4352,8 @@ namespace SupportMcp {
                 string error = Native.SendSas(); if (error != null) return Wire.Map("ok", false, "error", error);
                 stop.WaitOne(1500);
                 bool shot = !a.ContainsKey("screenshot") || Wire.Flag(a, "screenshot");
-                var sas = Helper.Op(Wire.Map("type", "screen", "own_pids", pids, "action", Wire.Map("name", shot ? "screenshot" : "wait", "seconds", 0.1, "screenshot", false, "display", Wire.Number(a, "display"))));
+                object hide; frame.TryGetValue("hide", out hide);
+                var sas = Helper.Op(Wire.Map("type", "screen", "own_pids", pids, "hide", hide, "action", Wire.Map("name", shot ? "screenshot" : "wait", "seconds", 0.1, "screenshot", false, "display", Wire.Number(a, "display"))));
                 Helper.PollNow();
                 // Ctrl+Alt+Del went out: a failed screenshot after it does not make the action fail.
                 return Wire.Flag(sas, "ok") ? sas : Wire.Map("ok", true, "text", "Ctrl+Alt+Del sent; no screenshot: " + Wire.Text(sas, "error"));
@@ -6579,7 +6756,8 @@ namespace SupportMcp {
             // IFullControl: the ScreenHost does the screen and the user's token.
             public bool Limited { get { return limited; } }
             public string UserName { get { return host.UserName; } }
-            public Dictionary<string, object> ScreenOp(Dictionary<string, object> frame, WaitHandle stop) { return host.ScreenOp(frame, stop); }
+            // The hide list in force now goes with every screen operation; Rules.Check has already caught up with the frame's tag.
+            public Dictionary<string, object> ScreenOp(Dictionary<string, object> frame, WaitHandle stop) { return host.ScreenOp(Hiding.WithHide(frame, svc.rules.Now().Doc), stop); }
             public IntPtr UserToken(out string profile) { return host.UserToken(out profile); }
             public void Report(Dictionary<string, object> poll, long serverOffsetMs) { host.Report(poll, serverOffsetMs); }
             public void Welcomed(long expiresAtMs) { }

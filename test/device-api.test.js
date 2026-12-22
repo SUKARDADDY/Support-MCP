@@ -71,7 +71,7 @@ test('a technician code pairs a PC; it checks in, changes its own settings, and 
   // A team with no rules row: the defaults, in UTC, with no business hours.
   assert.deepEqual(rules, {
     rev: 0, time_zone: 'UTC', hours: null, restart: 'approve', shutdown: 'approve', install: 'approve', uninstall: 'approve',
-    close_program: 'allow', protected_programs: [], protected_folders: [],
+    close_program: 'allow', protected_programs: [], protected_folders: [], hidden_programs: [],
   });
   assert.match(tag, /^[0-9a-f]{16}$/);
   assert.deepEqual([spans, until - serverTime], [[], 8 * 86400]);
@@ -468,7 +468,8 @@ test('a check-in that reports a macOS os gets the Mac release, which verifies; a
   assert.equal(stored.body.update.version, MAC_VERSION);
   // A Mac at the Mac release, or above it, is offered nothing, and a Mac below it is offered the Mac one, not the Windows one.
   assert.equal(Object.hasOwn((await helloAs(w, { app_version: MAC_VERSION, os: MAC_OS })).body, 'update'), false);
-  assert.equal((await helloAs(w, { app_version: VERSION, os: MAC_OS })).body.update.version, MAC_VERSION, 'older than the Mac release, newer than nothing');
+  // 1.0.0, the relay's version before 1.1.0: the Mac line and the relay's now share 1.1.0, so VERSION is no longer older.
+  assert.equal((await helloAs(w, { app_version: '1.0.0', os: MAC_OS })).body.update.version, MAC_VERSION, 'older than the Mac release, newer than nothing');
 });
 
 test('a Mac never gets the Windows release, and Windows never gets the Mac one', async () => {

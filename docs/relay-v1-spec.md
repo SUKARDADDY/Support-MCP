@@ -1320,7 +1320,7 @@ with the key in `X-Attach-Key`, and the relay answers in JSON with
 
 ```
 {"type":"hello","machine":"..","user":"..","ps":"..","agent":"windows-app-2","version":"x.y.z","elevated":<bool>,
- "caps":["screen","uia","lanes","full"],"control":"full"|"normal"}
+ "caps":["screen","uia","lanes","full","redact"],"control":"full"|"normal"}
 {"type":"poll","generation":<n>,"busy_lanes":["cmd","screen"],"busy":<bool>,
  "desktop":"default"|"secure"|"unknown","paused_until":<ms>,"input_blocked_until":<ms>}
 {"type":"result","id":"<uuid>","generation":<n>,"ok":true, ...}
@@ -1340,7 +1340,8 @@ of them and keeps working: see [Lanes](#lanes-screen-and-control-frames).
   at most 32 characters like `1.2.3` or `1.2.3-rc.1` (digits, then an optional
   prerelease or build part), else `null`; every hello replaces the stored value.
   `elevated` is stored only when it is a boolean, else `null`. `caps` keeps the
-  names the relay knows (`screen`, `uia`, `lanes`, `full`) and drops the rest;
+  names the relay knows (`screen`, `uia`, `lanes`, `full`, `redact`) and drops the rest;
+  `redact` (1.1.0) says the app blacks out the programs the rules hide;
   no `caps` means `[]`. `control` is stored only when it is `full` or `normal`,
   else `null`. A hello also clears the stored `desktop`, `paused_until` and
   `input_blocked_until`. The audit log gets an `attached` row (`http<n>`,
@@ -1846,21 +1847,24 @@ person or the built-in agent, may do to a saved PC. They apply to saved PCs only
 {"time_zone":"Asia/Jerusalem"|null,
  "hours":null|{"mon":["08:00","18:00"], ...},
  "restart":"approve","shutdown":"approve","install":"approve","uninstall":"approve","close_program":"allow",
- "protected_programs":["outlook"],"protected_folders":["C:\\POS\\Data"]}
+ "protected_programs":["outlook"],"protected_folders":["C:\\POS\\Data"],"hidden_programs":["keepass"]}
 ```
 
 `time_zone` is an IANA name as `Intl.supportedValuesOf('timeZone')` lists it, or `UTC`, or `null`
 for the deployment's. `hours` is `null` (no business hours) or an object whose keys are `mon` to `sun`
 (a day left out has none), each `["HH:MM","HH:MM"]` with the end after the start; the end may be
 `24:00`. An action value is `allow`, `approve`, `approve_in_hours` (approve inside business hours,
-allow outside), `outside_hours` (refuse inside business hours, allow outside) or `never`. The two lists
-hold at most 50 entries each; a program is 1 to 100 characters, a folder an absolute local path of at most 260:
+allow outside), `outside_hours` (refuse inside business hours, allow outside) or `never`. The three lists
+hold at most 50 entries each; a program (protected or hidden) is 1 to 100 characters, a folder an absolute local path of at most 260:
 a Windows one (`C:\...`, no `<>"|?*`, no `.` or `..` part, not a whole drive) or a Mac one (one leading `/`, not the `//`
 of a network path, no `.` or `..` part, not `/` itself; `<>"|?*` are legal in a Mac name). Entries are trimmed, free of control
 characters, and de-duplicated ignoring case. A team's document is whole: a field left out takes its
 default. An hour rule needs `hours`, else 400. Defaults, for a team with no row and for the PC before its
 first answer: `restart`, `shutdown`, `install` and `uninstall` are `approve`, `close_program` is
-`allow`, no hours, no protected entries, `time_zone` `null`.
+`allow`, no hours, no protected or hidden entries, `time_zone` `null`. `hidden_programs` (1.1.0) names the programs a
+saved Windows PC blacks out in every picture and refuses to the screen tools ([Hidden programs](#hidden-programs)). An
+entry is a file name such as `KeePass.exe`: a path or a bare `.exe` matches no process, so it is 400. The field is
+last in the field order, and a Windows app 1.0.0 or a Mac ignores it.
 
 A customer's override has the same fields, all optional. A field it sets replaces the team's (a list
 replaces, it never merges). The **effective rules** for a PC are the team's document with its site's
@@ -1933,7 +1937,7 @@ its site, the team's row and the customer's row):
 
 | Field | Holds |
 |---|---|
-| `rules` | the effective document: `{rev, time_zone, hours, restart, shutdown, install, uninstall, close_program, protected_programs, protected_folders}` |
+| `rules` | the effective document: `{rev, time_zone, hours, restart, shutdown, install, uninstall, close_program, protected_programs, protected_folders, hidden_programs}` |
 | `rules_tag` | the first 16 hex characters of the SHA-256 of the document without `rev`, as canonical JSON. The PC compares it with a frame's tag |
 | `hours_utc` | the business-hour spans of the next 8 days as `[[start,end],...]` in Unix seconds (a span already running is listed whole; empty when there are no hours) |
 | `hours_until` | the end of that 8-day horizon, Unix seconds. Past it every moment counts as business hours |
@@ -2089,6 +2093,7 @@ An error result is `isError` text that starts with a code, then a sentence: `<co
 | `not_found` | no installed program or running program matches, or the installer is not on the PC |
 | `not_saved_pc` | a one-off link session |
 | `needs_update` | the PC runs a version below 1.0.0 |
+| `cannot_hide` | a screen tool on a saved Windows PC whose app does not report `redact` (below 1.1.0), while the rules hide programs or cannot be read ([Hidden programs](#hidden-programs)) |
 
 `put_file` and `get_file` are refused with `protected_folder` or `rules_stale` the same way. A `run` is never decided
 by the relay. The PC's screen can refuse it with `use_tool` (below).
@@ -2153,6 +2158,33 @@ checks and for the approval's summary. `install` and `uninstall`: `exit_code` (a
 that carries a `rules_tag`, since the PC may spend that long on a check-in before it decides. The audit log gains the kinds `power`,
 `programs`, `rules` (a refusal) and `approval`.
 
+### Hidden programs
+
+`hidden_programs` names programs to hide from the screen tools of a saved Windows PC. Limits first: a `run` command, the
+file tools and the program tools are not covered, taskbar thumbnails, Alt+Tab previews and window titles can still show a
+hidden program, a one-off link has no rules, and a Mac hides nothing.
+
+- **The relay.** Every screen-lane action (`screen`, `control`) on a saved-PC session reads the effective rules once
+  (`rulesFor`, one query), before the lane is taken. A one-off session reads nothing.
+  - A client whose stored `caps` hold `redact` is sent the action. Its frame carries `rules_tag` (the tag just read, left out
+    when the rules could not be read), and the relay waits `CATCH_UP_MS` longer, as for any frame that carries a tag.
+  - A client without `redact` whose stored `agent` starts with `macos-` (a Mac) is sent the action with no new field. The
+    first time in a session that the list is not empty or the rules cannot be read, the Session stores `hide_not_applied`
+    and then writes one session log row of kind `hide_not_applied`.
+  - Any other client without `redact` (a Windows app below 1.1.0) is refused `cannot_hide` while the list is not empty or
+    the rules cannot be read, with a `rules` log row `refused <action>: cannot_hide`. With an empty list it works as before.
+  - The picture held for the people watching remembers the tag it was taken under, and is dropped when a later read gives
+    another tag.
+- **The PC.** `Rules.Check` lets a `screen` or `control` frame go when it carries no tag or the stored one. Another tag makes
+  the PC check in (as above), and the frame is refused `rules_stale` when the tag still differs. The service then hands the
+  frame to the helper with the field `hide`: the program keys of its own stored list, never a list the relay sent.
+  `Screen.Shot` lists the top-level windows in z-order before and after each capture (skipping invisible, minimised and,
+  on Windows 8 and later, cloaked ones) and paints both areas black: each window whose process, or the process of a child
+  window, is in the list, or whose process name cannot be read, minus the solid windows above it (not `WS_EX_LAYERED`,
+  `WS_EX_TRANSPARENT` or `WS_EX_NOREDIRECTIONBITMAP`), each shrunk by 16 pixels. A list that cannot be read is an error and
+  no picture is sent. A click or drag on such a window, keys while it has the focus, `ui_tree` of it and `ui_act` on its
+  controls are refused with `... the team's rules hide`.
+
 ### On the PC
 
 The service keeps the effective document and its tag in `device.json` (not the hours), takes both from each active check-in, and checks
@@ -2187,7 +2219,8 @@ every guarded frame in `Client.Execute` before it runs, whoever sent it. `Rules.
   `taskkill`, `Stop-Process`, `kill`) while that action is not `allow` is `use_tool`. The Support app is protected whatever the rules say: a
   command that names `support.exe` or a version file, the service `SupportMcpDevice`, the Run value `SupportMcpTray`, the word `SupportMCP` or
   the install folder is `protected_program` or `protected_folder`, and so is one that ends programs and names the app. It is a guardrail, not a
-  boundary. It goes ahead with the last good rules when no answer comes. Screen frames are not checked.
+  boundary. It goes ahead with the last good rules when no answer comes. Screen frames are checked for the hide list only
+  ([Hidden programs](#hidden-programs)).
 
 ### Update rings
 
@@ -2652,8 +2685,8 @@ expiry or the fixed 24-hour limit shows "Support is disconnected." and closes
 the window after four seconds. In normal mode the app installs no service,
 scheduled task or logon entry, so restarting the PC stops it, and it removes its
 private temporary command directory on normal exit. Its hello says `agent:
-"windows-app-2"`, `version` (the release), `caps: ["screen","uia","lanes"]` plus `"full"` when this
-account can elevate, and `control: "normal"`. The window adds "Running without
+"windows-app-2"`, `version` (the release), `caps: ["screen","uia","lanes","redact"]` plus `"full"` when this
+account can elevate (`["lanes","redact"]` without screen consent), and `control: "normal"`. The window adds "Running without
 administrator access." Screen control runs in the app's own process on the
 user's desktop: capture is a BitBlt of a display scaled down to fit 1280 x 800 and sent
 as JPEG under 700,000 base64 characters; input is `SendInput`; UI Automation
@@ -2943,6 +2976,10 @@ never update themselves.
   command, never from a cache. A guarded action is refused, not allowed, when the rules cannot be read.
   A raw `run` and the screen tools are not limited by the rules beyond the PC's text screen, and the
   rules are not signed: the docs say so wherever they claim anything.
+- Hidden programs are blacked out on the PC before a picture leaves it, from windows listed before and after the capture,
+  and no picture is sent when the list cannot be read. A Windows app that cannot hide gets no screen action while the
+  rules hide programs or cannot be read (`cannot_hide`). A Mac keeps its screen tools with nothing hidden and a
+  `hide_not_applied` log row. Commands are not covered, and the docs say so first wherever they describe hiding.
 - An approval is answered only by a person holding `sessions.unattended` through the technician app's
   route, with a fresh authenticator code, is bound to one action on one PC, and is never carried out
   after the session ends, control moves or the relay restarts. The person at the PC is never asked to

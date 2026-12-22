@@ -164,6 +164,7 @@ Restarting, shutting down, installing, uninstalling and closing a program each t
 
 - **Defaults** with nothing saved: restart, shutdown, install and uninstall need approval. Closing a program is allowed.
 - **Protected programs and folders** are never closed, uninstalled, read or written by the tools.
+- **Hidden programs** are black in every picture of a saved Windows PC, and the screen tools do not click, type in or read them. Not on a Mac, and not for commands: a `run` command can still read the screen. See [Hidden programs](docs/saved-pcs.md#hidden-programs).
 - **Time zone and business hours** belong to the team. Each customer can override any field.
 - **An approval** takes a fresh code from the approver's own authenticator, works once, and is for that one action on that one PC. The customer is never asked about an action.
 - **Raw commands are not walled off.** The PC screens a `run` command for obvious attempts at a guarded action and points the agent at the tool, but a different command can still do anything under full control. The [security model](docs/security-model.md#rules-and-approvals) says exactly what is and isn't enforced.

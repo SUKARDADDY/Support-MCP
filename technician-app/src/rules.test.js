@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ACTIONS, DEFAULT_DOC, changedFields, effective, folderProblem, hoursSummary, problemWith, teamDoc, timeZones } from './rules.js';
+import { ACTIONS, DEFAULT_DOC, FIELDS, changedFields, docToSave, effective, folderProblem, hiddenProblem, hoursSummary, problemWith, teamDoc, timeZones } from './rules.js';
 
 const HOURS = { mon: ['08:00', '18:00'], tue: ['08:00', '18:00'], wed: ['08:00', '18:00'], fri: ['08:00', '13:00'] };
 
@@ -20,6 +20,35 @@ describe('the rules the screens work with', () => {
     expect(effective({ ...DEFAULT_DOC }, null, 'Europe/London').time_zone).toBe('Europe/London');
     expect(effective({ ...DEFAULT_DOC }, null).time_zone).toBe('UTC');
     expect(effective(team, { time_zone: null }, 'Europe/London').time_zone).toBe('Europe/London');
+  });
+
+  test('hidden programs: an empty list by default, last of the fields, a customer\'s list replaces the team\'s whole, and 50 at most', () => {
+    expect(DEFAULT_DOC.hidden_programs).toEqual([]);
+    expect(FIELDS.at(-1)).toBe('hidden_programs');
+    teamDoc({}).hidden_programs.push('x');
+    expect(DEFAULT_DOC.hidden_programs).toEqual([]);
+    const team = { ...DEFAULT_DOC, hidden_programs: ['KeePass.exe', 'Bank.exe'] };
+    expect(effective(team, null).hidden_programs).toEqual(['KeePass.exe', 'Bank.exe']);
+    expect(effective(team, { hidden_programs: ['Sage.exe'] }).hidden_programs).toEqual(['Sage.exe']);
+    expect(effective(team, { hidden_programs: [] }).hidden_programs).toEqual([]);
+    expect(effective(team, { restart: 'never' }).hidden_programs).toEqual(['KeePass.exe', 'Bank.exe']);
+    expect(changedFields(team, { ...team, hidden_programs: ['KeePass.exe'] })).toEqual(['hidden_programs']);
+    const ok = { ...DEFAULT_DOC };
+    expect(problemWith({ ...ok, hidden_programs: Array.from({ length: 50 }, (_, i) => `p${i}`) }, ok)).toBeNull();
+    expect(problemWith({ ...ok, hidden_programs: Array.from({ length: 51 }, (_, i) => `p${i}`) }, ok)).toMatchObject({ key: 'rules.err_list_long' });
+  });
+
+  test('a hidden program is a file name: a path or a bare .exe would hide nothing', () => {
+    for (const ok of ['KeePass.exe', 'keepass', ' My App.exe ', 'a.b.exe']) expect(hiddenProblem(ok)).toBeNull();
+    for (const bad of ['C:\\Tools\\Bank.exe', 'Tools/Bank.exe', 'Bank.exe\\', '.exe', '...', '.EXE. ']) expect(hiddenProblem(bad)).toMatchObject({ key: 'rules.err_hidden_path' });
+  });
+
+  test('a team\'s save leaves out an empty hidden list, which an older relay would refuse; a customer\'s keeps it', () => {
+    const team = { ...DEFAULT_DOC };
+    expect(Object.hasOwn(docToSave(team, false), 'hidden_programs')).toBe(false);
+    expect(docToSave(team, false)).toEqual(Object.fromEntries(Object.entries(DEFAULT_DOC).filter(([k]) => k !== 'hidden_programs')));
+    expect(docToSave({ ...team, hidden_programs: ['KeePass.exe'] }, false).hidden_programs).toEqual(['KeePass.exe']);
+    expect(docToSave({ hidden_programs: [] }, true)).toEqual({ hidden_programs: [] });
   });
 
   test('an hour value whose hours were dropped counts as never, never as looser', () => {

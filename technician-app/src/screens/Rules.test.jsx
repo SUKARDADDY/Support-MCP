@@ -475,3 +475,61 @@ describe('Rules on this PC', () => {
     expect(screen.queryByRole('region', { name: 'Rules on this PC' })).not.toBeInTheDocument();
   });
 });
+
+describe('hidden programs', () => {
+  test('the list says it is not applied on Macs, and a team save sends it', async () => {
+    const fake = fakeWith(MANAGER);
+    fake.state.rules.team = { rev: 2, doc: { ...fake.state.rules.team.doc }, updated_at: 1, updated_by: 'boss@example.com' };
+    const user = await openRules(fake);
+    const field = group('Hidden programs');
+    expect(within(field).getByText('Not applied on Macs. A Mac shows every program, and its session log says so.')).toBeInTheDocument();
+    expect(within(field).getByText(/black in every picture before it leaves the PC/)).toBeInTheDocument();
+    expect(within(field).getByText(/Commands are not covered/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Add a hidden program'), 'KeePass.exe{Enter}');
+    await user.type(screen.getByLabelText('Add a hidden program'), 'keepass.EXE{Enter}');
+    expect(within(field).getByRole('alert')).toBeInTheDocument();
+    // A path matches no running program, so it is refused, not saved as if it hid something.
+    await user.clear(screen.getByLabelText('Add a hidden program'));
+    await user.type(screen.getByLabelText('Add a hidden program'), 'C:\\Tools\\Bank.exe{Enter}');
+    expect(within(field).getByRole('alert')).toHaveTextContent("C:\\Tools\\Bank.exe is not a program's file name, so it would hide nothing.");
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await enterCode(user, 'Save the rules', GOOD_CODE, 'Save');
+    await screen.findByText('Rules saved.');
+    expect(savesOf(fake)).toHaveLength(1);
+    expect(savesOf(fake)[0].doc.hidden_programs).toEqual(['KeePass.exe']);
+    // Read back from the relay, the name is listed and nothing is left to save.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+    expect(within(group('Hidden programs')).getByText('KeePass.exe')).toBeInTheDocument();
+  });
+
+  test('a customer may hide other programs, or none: its own list replaces the team\'s, and the rules in force show it', async () => {
+    const fake = fakeWith(MANAGER);
+    fake.state.rules.team = { rev: 2, doc: { ...fake.state.rules.team.doc, hidden_programs: ['KeePass.exe'] }, updated_at: 1, updated_by: 'boss@example.com' };
+    const user = await openRules(fake);
+    await user.selectOptions(screen.getByLabelText('Rules for'), CUSTOMER);
+    await screen.findByText(/Each field is the team's unless you change it for Hadar Bakery Ltd/);
+    const field = group('Hidden programs');
+    expect(within(field).getByText("The team's value: KeePass.exe")).toBeInTheDocument();
+    expect(within(field).getByText(/Not applied on Macs/)).toBeInTheDocument();
+    const force = screen.getByRole('region', { name: 'Rules in force for Hadar Bakery Ltd' });
+    expect(within(force).getByText('Hidden programs').nextSibling).toHaveTextContent('KeePass.exe');
+    await user.click(within(field).getByRole('checkbox', { name: 'Same as team' }));
+    await user.click(within(group('Hidden programs')).getByRole('button', { name: 'Remove KeePass.exe' }));
+    expect(within(force).getByText('Hidden programs').nextSibling).toHaveTextContent('None');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await enterCode(user, 'Save the rules', GOOD_CODE, 'Save');
+    await screen.findByText('Rules saved.');
+    expect(savesOf(fake)).toEqual([{ method: 'PATCH', customerId: CUSTOMER, rev: 0, code: GOOD_CODE, doc: { hidden_programs: [] } }]);
+  });
+
+  test('Rules on this PC lists the hidden programs in force', async () => {
+    const fake = fakeWith(READER);
+    fake.state.rules.team = { rev: 1, doc: { ...fake.state.rules.team.doc, hidden_programs: ['KeePass.exe', 'Bank.exe'] }, updated_at: 1, updated_by: 'boss@example.com' };
+    renderApp(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Front counter/ }));
+    const section = await screen.findByRole('region', { name: 'Rules on this PC' });
+    await within(section).findByText('KeePass.exe, Bank.exe');
+    expect(within(section).getByText('Hidden programs').nextSibling).toHaveTextContent('KeePass.exe, Bank.exe');
+  });
+});

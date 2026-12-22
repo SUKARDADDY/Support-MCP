@@ -41,6 +41,7 @@ export function RulesOnPc({ device }) {
             <div className="rules-row"><dt>{t('rules.hours_title')}</dt><dd>{hoursSummary(rules.hours)}{rules.hours ? ` (${rules.time_zone})` : ''}</dd></div>
             <div className="rules-row"><dt>{t('rules.programs_title')}</dt><dd>{(rules.protected_programs ?? []).join(', ') || t('rules.none')}</dd></div>
             <div className="rules-row"><dt>{t('rules.folders_title')}</dt><dd>{(rules.protected_folders ?? []).join(', ') || t('rules.none')}</dd></div>
+            <div className="rules-row"><dt>{t('rules.hidden_title')}</dt><dd>{(rules.hidden_programs ?? []).join(', ') || t('rules.none')}</dd></div>
           </dl>
           <button type="button" className="linkish" onClick={() => go('rules')}>{t('rules.pc_open')}</button>
         </>

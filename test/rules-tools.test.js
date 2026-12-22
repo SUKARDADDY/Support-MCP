@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agentWorld, BOSS, TECH, VIEW } from './agent-world.js';
 import { attachedLink } from './people-world.js';
+import { shot } from './agent-world.js';
 import { HOURS, answerFrame, asking, enrol, fresh, savedPc, setRules } from './rules-world.js';
 import { REFUSAL_CODES, listTools } from '../src/mcp.js';
 import { permissionForTool } from '../src/permissions.js';
@@ -41,7 +42,7 @@ test('the six tools take a session_id, need sessions.control, and say what the m
     assert.match(text, /Do not call it again/, name);
     assert.deepEqual([tools.find((x) => x.name === name).inputSchema.properties.delay_s.minimum, tools.find((x) => x.name === name).inputSchema.properties.delay_s.maximum], [5, 600]);
   }
-  assert.deepEqual(REFUSAL_CODES, ['rule_never', 'business_hours', 'declined', 'approval_timeout', 'approval_unavailable', 'busy', 'rules_stale', 'protected_program', 'protected_folder', 'needs_full_control', 'not_found', 'not_saved_pc', 'needs_update']);
+  assert.deepEqual(REFUSAL_CODES, ['rule_never', 'business_hours', 'declined', 'approval_timeout', 'approval_unavailable', 'busy', 'rules_stale', 'protected_program', 'protected_folder', 'needs_full_control', 'not_found', 'not_saved_pc', 'needs_update', 'cannot_hide']);
 });
 
 // ---- allowed: the frames ------------------------------------------------------------------------------------
@@ -570,4 +571,144 @@ test('a Windows PC is judged as before: a Mac path is not its installer, and a b
   assert.match((await w.tool(TECH, 'uninstall_program', { session_id: sid, program_id: 'bundle:io.github.sukardaddy.supportmcp' })).error, /^protected_program: /);
   assert.equal((await w.tool(TECH, 'uninstall_program', { session_id: sid, program_id: 'bundle:com.apple.TextEdit' })).ok, true);
   assert.deepEqual(ofType(frames, 'programs').map((f) => f.action), ['install', 'uninstall']);
+});
+
+// ---- hidden programs: the screen tools on a saved PC ----------------------------------------------------------------
+const HIDE = { hidden_programs: ['KeePass.exe'] };
+// One call of each kind of screen action, as the tools send them.
+const SCREEN_CALLS = [
+  ['screenshot', {}], ['click', { x: 10, y: 10 }], ['type_text', { text: 'hi' }], ['ui_tree', {}], ['ui_act', { ref: 1, verb: 'invoke' }], ['zoom', { x1: 0, y1: 0, x2: 10, y2: 10 }],
+];
+// A screen tool that worked: its answer is a picture or a note, never an error.
+const worked = async (call, what = '') => {
+  const r = await call;
+  assert.equal(r.error, undefined, `${what} ${JSON.stringify(r)}`);
+};
+const rulesReads = (w) => {
+  const seen = { n: 0 };
+  const prepare = w.db.prepare;
+  w.db.prepare = (sql) => {
+    if (/^SELECT d\.id AS id, /.test(sql)) seen.n += 1;
+    return prepare(sql);
+  };
+  return seen;
+};
+
+test('a saved Windows PC whose app cannot hide gets cannot_hide for every screen action while programs are hidden, and works once the list is empty', async (t) => {
+  const w = await agentWorld(t);
+  const { sid, frames, session } = await savedPc(w, t);
+  await setRules(w, HIDE);
+  for (const [name, args] of SCREEN_CALLS) {
+    const r = await w.tool(TECH, name, { session_id: sid, ...args });
+    assert.match(r.error ?? '', /^cannot_hide: the team's rules hide programs on this PC/, name);
+  }
+  assert.equal(frames.length, 0, 'no frame reached the PC');
+  assert.equal(session().httpCommands.screen, null, 'no lane was taken');
+  const log = (await w.tool(TECH, 'session_status', { session_id: sid, log_tail: 50 })).log;
+  assert.deepEqual(log.filter((r) => r.kind === 'rules').map((r) => r.detail), ['screenshot', 'click', 'type', 'ui_tree', 'ui_act', 'zoom'].map((n) => `[${TECH}] refused ${n}: cannot_hide`));
+  // Commands are not the screen tools: the docs say hiding does not cover them.
+  assert.equal((await w.tool(TECH, 'run', { session_id: sid, command: 'whoami' })).exit_code, 0);
+  // A customer override that hides nothing lets the screen tools work again, with no new field on the frame.
+  await setRules(w, { hidden_programs: [] });
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  const screens = ofType(frames, 'screen');
+  assert.equal(screens.length, 1);
+  assert.equal(screens[0].rules_tag, undefined);
+  assert.equal(Object.hasOwn(screens[0], 'rules_tag'), false);
+});
+
+test('rules that cannot be read refuse the screen tools with cannot_hide to an app that cannot hide', async (t) => {
+  const w = await agentWorld(t);
+  const { sid, frames } = await savedPc(w, t);
+  const prepare = w.db.prepare;
+  w.db.prepare = (sql) => {
+    if (/^SELECT d\.id AS id, /.test(sql)) throw new Error('D1 is down');
+    return prepare(sql);
+  };
+  try {
+    assert.match((await w.tool(TECH, 'screenshot', { session_id: sid })).error, /^cannot_hide: /);
+  } finally {
+    w.db.prepare = prepare;
+  }
+  assert.equal(frames.length, 0);
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }), 'the default rules hide nothing');
+});
+
+test('a saved Mac keeps its screen tools under a hide list, unhidden, with one hide_not_applied row in its log', async (t) => {
+  const w = await agentWorld(t);
+  const { sid, frames } = await savedPc(w, t, { mac: true });
+  await setRules(w, HIDE);
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  await worked(w.tool(TECH, 'click', { session_id: sid, x: 5, y: 5 }));
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  assert.equal(frames.length, 3);
+  for (const f of frames) assert.equal(Object.hasOwn(f, 'rules_tag'), false, 'a Mac frame carries no new field');
+  const log = (await w.tool(TECH, 'session_status', { session_id: sid, log_tail: 50 })).log;
+  const rows = log.filter((r) => r.kind === 'hide_not_applied');
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].detail, /a Mac does not hide them/);
+  assert.equal(w.sessionFor(sid).ctx.values.get('hide_not_applied'), true, 'the flag is stored');
+  assert.equal(log.filter((r) => r.kind === 'rules').length, 0, 'nothing was refused');
+});
+
+test('a saved Mac under rules that hide nothing writes no hide_not_applied row', async (t) => {
+  const w = await agentWorld(t);
+  const { sid } = await savedPc(w, t, { mac: true });
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  const log = (await w.tool(TECH, 'session_status', { session_id: sid, log_tail: 50 })).log;
+  assert.equal(log.filter((r) => r.kind === 'hide_not_applied').length, 0);
+});
+
+test('an app that hides gets the rules tag on each screen frame, and a rules change drops the held picture', async (t) => {
+  const w = await agentWorld(t);
+  // An input with screenshot:false brings no picture back, as the app does.
+  const handler = (f) => (f.type === 'screen' && f.action.screenshot === false ? { desktop: 'default' } : answerFrame(f));
+  const { pc, sid, frames, session } = await savedPc(w, t, { caps: ['screen', 'lanes', 'redact'], handler });
+  await setRules(w, HIDE);
+  const tag = (await w.hello(pc.key)).body.rules_tag;
+  const waits = [];
+  const real = session().awaitResult.bind(session());
+  session().awaitResult = (id, ws, tg, frame, waitMs, extra) => { waits.push(waitMs); return real(id, ws, tg, frame, waitMs, extra); };
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  assert.equal(frames[0].rules_tag, tag);
+  assert.equal(waits[0], 30_000 + 15_000 + 15_000, 'the PC may check in before it answers');
+  assert.equal(session().frame.tag, tag, 'the held picture remembers its tag');
+  // An action that brings no picture keeps the held one while the rules stay the same.
+  await worked(w.tool(TECH, 'click', { session_id: sid, x: 1, y: 1, screenshot: false }));
+  assert.notEqual(session().frame, null);
+  // The team hides another program: the next screen action carries the new tag, and the old picture is gone.
+  await setRules(w, { hidden_programs: ['KeePass.exe', 'Bank.exe'] });
+  const next = (await w.hello(pc.key)).body.rules_tag;
+  assert.notEqual(next, tag);
+  await worked(w.tool(TECH, 'click', { session_id: sid, x: 1, y: 1, screenshot: false }));
+  assert.equal(frames.at(-1).rules_tag, next);
+  assert.equal(session().frame, null, 'the picture taken under the old list was dropped');
+  // An empty list still tags the frame of an app that hides, so it learns of the change.
+  await setRules(w, { hidden_programs: [] });
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  assert.equal(frames.at(-1).rules_tag, (await w.hello(pc.key)).body.rules_tag);
+  assert.equal(session().frame.tag, frames.at(-1).rules_tag);
+});
+
+test('one-off link sessions read no rules for the screen tools and never get the rules tag', async (t) => {
+  const w = await agentWorld(t);
+  await setRules(w, HIDE);
+  const { sid, key, generation } = await attachedLink(w, TECH);
+  const p = w.pump({ sid, key: null, generation, headers: { 'x-attach-key': key }, handler: () => shot() });
+  t.after(() => p.stop());
+  const reads = rulesReads(w);
+  await worked(w.tool(TECH, 'screenshot', { session_id: sid }));
+  await worked(w.tool(TECH, 'click', { session_id: sid, x: 1, y: 1 }));
+  assert.equal(reads.n, 0, 'no rules were read');
+  for (const f of p.frames) assert.equal(Object.hasOwn(f, 'rules_tag'), false);
+  assert.equal(w.sessionFor(sid).session.frame.tag, null);
+});
+
+test('a saved PC reads the rules once per screen action', async (t) => {
+  const w = await agentWorld(t);
+  const { sid } = await savedPc(w, t, { caps: ['screen', 'lanes', 'redact'] });
+  const reads = rulesReads(w);
+  await w.tool(TECH, 'screenshot', { session_id: sid });
+  await w.tool(TECH, 'click', { session_id: sid, x: 1, y: 1 });
+  assert.equal(reads.n, 2);
 });

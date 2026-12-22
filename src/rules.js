@@ -7,7 +7,10 @@
 // The document (the API body and the PC's device.json):
 //   { time_zone: "Asia/Jerusalem" | null, hours: null | { mon: ["08:00", "18:00"], ... },
 //     restart, shutdown, install, uninstall, close_program: an action value,
-//     protected_programs: [name], protected_folders: [absolute path] }
+//     protected_programs: [name], protected_folders: [absolute path], hidden_programs: [name] }
+// hidden_programs names the programs whose windows a saved Windows PC blacks out in every picture and refuses to
+// click, type in or read (src/agent-app.cs Hiding). The relay only carries the list; src/session.js refuses the
+// screen tools to a client that cannot hide while the list is not empty. A Mac does not hide anything.
 // A customer override is the same fields, all optional: a field it sets replaces the team's (a list
 // replaces, it never merges). rev is the row's revision and lives beside the document, not in it.
 //
@@ -38,7 +41,8 @@ export function powerDelay(v) {
 export const HOURS_HORIZON_S = 8 * 86400;
 const DAY_MS = 86_400_000;
 
-const FIELDS = Object.freeze(['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders']);
+// hidden_programs came after the first rules release, so it is last in the order of a normalised document.
+const FIELDS = Object.freeze(['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs']);
 
 // The rules of a team with no row. The PC uses the same ones before its first rules arrive.
 export const DEFAULT_RULES = Object.freeze({
@@ -51,6 +55,7 @@ export const DEFAULT_RULES = Object.freeze({
   close_program: 'allow',
   protected_programs: Object.freeze([]),
   protected_folders: Object.freeze([]),
+  hidden_programs: Object.freeze([]),
 });
 
 // What a refusal says, by code. The codes are part of the PC's wire (docs/relay-v1-spec.md).
@@ -170,6 +175,12 @@ function parseList(v, field, { max, check }) {
   return out;
 }
 
+// A hidden program is matched by its process's file name, so a path (or a bare ".exe") would match nothing: the
+// team would think the program is hidden while its window is sent.
+function checkHidden(text) {
+  if (/[\\/]/.test(text) || !programKey(text)) throw bad('hidden_programs entries must be a program\'s file name such as KeePass.exe, not a path');
+}
+
 const FOLDER_RE = /^[A-Za-z]:[\\/]/;
 // An absolute POSIX path (a Mac's): one leading /, not the // of a network path.
 const isPosixPath = (text) => /^\/(?!\/)/.test(text);
@@ -220,6 +231,8 @@ export function parseRules(input, { override = false } = {}) {
       out[field] = v;
     } else if (field === 'protected_programs') {
       out[field] = parseList(v, field, { max: PROGRAM_MAX, check: () => {} });
+    } else if (field === 'hidden_programs') {
+      out[field] = parseList(v, field, { max: PROGRAM_MAX, check: checkHidden });
     } else {
       out[field] = parseList(v, field, { max: FOLDER_MAX, check: checkFolder });
     }
@@ -254,6 +267,7 @@ export function effectiveRules(team, customer = null, { defaultTimeZone = '', re
   for (const a of ACTIONS) out[a] = !merged.hours && HOUR_VALUES.includes(merged[a]) ? 'never' : merged[a];
   out.protected_programs = [...merged.protected_programs];
   out.protected_folders = [...merged.protected_folders];
+  out.hidden_programs = [...merged.hidden_programs];
   return out;
 }
 
