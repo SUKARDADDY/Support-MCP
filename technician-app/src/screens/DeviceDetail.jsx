@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { approveDevice, messageOf } from '../api.js';
+import { useEffect, useRef, useState } from 'react';
+import { approveDevice, messageOf, saveOwnerContact } from '../api.js';
 import { Icon, Thread } from '../components/Icon.jsx';
 import { useApp } from '../context.jsx';
 import { declinedKey } from '../connections.js';
@@ -56,6 +56,7 @@ export function DeviceDetail({ device }) {
         {device.control ? <><dt>{t('facts.control')}</dt><dd>{t(`control.${device.control}`)}</dd></> : null}
         {device.appVersion ? <><dt>{t('facts.app_version')}</dt><dd>{device.appVersion}</dd></> : null}
         <dt>{t('facts.device_id')}</dt><dd className="mono">{device.id}</dd>
+        <OwnerContact key={device.id} device={device} />
       </dl>
       <p className="fine">{t('device.owner_changes')}</p>
       {agentOpen ? <AgentStartDialog device={device} onClose={() => setAgentOpen(false)} onStarted={(started) => { const key = started.followedBy?.[0] ?? sessionTabFor(device.id)?.key; if (key) showTab(key); else openSessionTab({ device, taskId: started.task_id }); }} /> : null}
@@ -129,6 +130,79 @@ function ConnectArea({ device, conn, busyElsewhere }) {
       <p className="hint">{device.access === 'any' ? t('connect.hint_any') : t('connect.hint_ask', { name: device.name })}</p>
       {openTab ? <button type="button" className="btn btn-sec btn-sm" onClick={() => showTab(openTab.key)}>{t('connect.open_session')}</button> : null}
     </div>
+  );
+}
+
+// Who to tell about the PC, as the team typed it. Anyone who sees the PC sees it; people who may
+// manage PCs can change it. When it is one email address, the relay mails it after every session
+// that connected without asking (src/owner-mail.js), so the hint says so where it is typed.
+function OwnerContact({ device }) {
+  const { core, account, reloadDevices, toast, can } = useApp();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(device.ownerContact);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const inputRef = useRef(null);
+  const editRef = useRef(null);
+  const errorRef = useRef(null);
+  const wasEditing = useRef(false);
+  const manage = can('devices.manage');
+
+  // The keyboard goes into the box when it opens, and back to Edit when it closes.
+  useEffect(() => {
+    if (editing) inputRef.current?.focus();
+    else if (wasEditing.current) editRef.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  // The box sits low on the page, so in a short window the reason a save failed can be out of sight.
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
+
+  function start() {
+    setValue(device.ownerContact);
+    setError(null);
+    setEditing(true);
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await saveOwnerContact(core, account.id, device.id, value);
+      toast(t('owner.saved'));
+      setEditing(false);
+      await reloadDevices();
+    } catch (err) {
+      setError(messageOf(err, t('owner.failed')));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <dt>{t('facts.owner_contact')}</dt>
+      <dd>
+        {editing ? (
+          <form className="owner-edit" onSubmit={submit} onKeyDown={(e) => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); setEditing(false); } }}>
+            <label className="sr" htmlFor="owner-contact">{t('facts.owner_contact')}</label>
+            <input ref={inputRef} id="owner-contact" type="text" autoComplete="off" maxLength={200} value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="owner-contact-hint" />
+            <button type="submit" className="btn btn-pri btn-sm" disabled={busy}>{t('owner.save')}</button>
+            <button type="button" className="btn btn-sec btn-sm" onClick={() => setEditing(false)} disabled={busy}>{t('common.cancel')}</button>
+            <p className="fine" id="owner-contact-hint">{t('owner.hint')}</p>
+            {error ? <p ref={errorRef} className="err" role="alert">{error}</p> : null}
+          </form>
+        ) : (
+          <span className="owner-show">
+            <span className={device.ownerContact ? undefined : 'owner-none'}>{device.ownerContact || t('owner.not_set')}</span>
+            {manage ? <button ref={editRef} type="button" className="btn btn-sec btn-sm" onClick={start} aria-label={t('owner.edit_label')}>{t('owner.edit')}</button> : null}
+          </span>
+        )}
+      </dd>
+    </>
   );
 }
 

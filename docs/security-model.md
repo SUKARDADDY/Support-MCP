@@ -430,6 +430,20 @@ apply to only one client say which.
     `/device/update` gets 400 `bad_request`, so a person who holds the PC's key
     cannot overwrite what the team recorded. The log names the field, never the
     value.
+  - *The owner hears of a session that did not ask.* When a session that
+    connected to a saved PC without asking ends, and the PC's owner contact is
+    exactly one email address, the relay mails that address once, through the
+    sign-in mail provider. A session the person at the PC approved sends
+    nothing. The mail names who connected, the team, the PC, and when the session
+    started and ended. It holds no command, path, note or summary. A PC gets at
+    most 5 such mails in 24 hours, counted from the team log's
+    `device_session_started` rows. The Session stores that it has told the owner
+    before it reads or sends anything, so a retry or a restart never sends a
+    second mail, and a failure means none. The session log records `sent`,
+    `capped` or `failed`, never the address. The mail is a notice to the owner,
+    not a guard against the team: a technician with `devices.manage` can change
+    or clear the contact (the team log names the field, not the value), and the
+    team log records every session either way.
   - *An install link carries a working code.* A technician's link,
     `/install?code=ABCDE-FGH23`, is a pairing code in a URL. The code can land in
     the browser's history, in a chat app's link preview (the preview fetches only
@@ -869,7 +883,9 @@ apply to only one client say which.
   scanners and link previews cannot use it. The button (POST) redeems it, and
   only with the same browser's cookie. A wrong browser is refused without using
   the link up. The answer to a request is identical whether or not the address
-  is invited, and only invited addresses are stored or mailed. Each address
+  is invited, and sign-in stores or mails only invited addresses. The relay
+  mails one other kind of address: a saved PC's owner contact, after a session
+  that connected without asking (below). Each address
   gets at most five links an hour, counted in the same statement that inserts
   the row. In production the mail is sent after the answer, so timing doesn't
   show whether an address is invited. `DEV_SHOW_EMAIL_LINKS=1` puts the link on

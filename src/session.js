@@ -27,7 +27,8 @@
 // refused, and /takeover moves the driver. The session lasts 24 hours from the
 // first hello with no idle timeout. When it ends it clears the PC's session
 // pointer and writes the team log row, retrying from its alarm until that works.
-// /consume and /j/ refuse it.
+// After that, once, a session that connected without asking emails the PC's owner
+// (src/owner-mail.js). /consume and /j/ refuse it.
 //
 // A one-off link session made by a team member has a driver too: its creator. It is
 // stored like a saved PC's, and the same refusal applies to everyone else's commands. The
@@ -74,6 +75,8 @@ import {
 } from './rules.js';
 import { OPERATOR_END_REASONS } from './device-sessions.js';
 import { VERSION_PATTERN } from './version.js';
+import { mailerFromEnv } from './mail/index.js';
+import { sendOwnerMail } from './owner-mail.js';
 import {
   LANES, auditText, decodeCaps, decodeControl, decodeControlResult, decodePollReport,
   decodeScreenResult, normalizeAction,
@@ -1972,7 +1975,32 @@ export class Session {
       await this.setMany({ cleanup_pending: false });
     } catch (_) {
       await this.ctx.storage.setAlarm(Date.now() + CLEANUP_RETRY_MS);
+      return;
     }
+    await this.tellOwner();
+  }
+
+  // The owner message, after the cleanup is recorded and in its own try/catch: nothing here can set the
+  // cleanup's retry alarm again or write a second device_session_ended row. owner_told is stored before
+  // anything is read or sent, so a later call (an alarm, an end after an eviction) never mails twice; a
+  // failure after it means no mail at all, never two. Only a session the PC attached to can be told of.
+  // The session log row says what happened (sent, capped or failed), never the address.
+  async tellOwner() {
+    try {
+      const s = await this.ctx.storage.get(['attached_first_at', 'owner_told', 'device_id', 'sid', 'workspace', 'created_at', 'ended_at']);
+      if (!s.get('attached_first_at') || s.get('owner_told')) return;
+      await this.setMany({ owner_told: true });
+      let outcome;
+      try {
+        const facts = await devicesFromEnv(this.env).ownerMailFacts(s.get('workspace') ?? DEFAULT_WORKSPACE, {
+          deviceId: s.get('device_id'), sid: s.get('sid'), createdAt: s.get('created_at') ?? s.get('attached_first_at'),
+        });
+        outcome = await sendOwnerMail({ facts, mailer: mailerFromEnv(this.env), startedAt: s.get('attached_first_at'), endedAt: s.get('ended_at') ?? Date.now() });
+      } catch (_) {
+        outcome = 'failed';
+      }
+      if (outcome) this.logRow('owner_message', outcome);
+    } catch (_) { /* the session has ended either way */ }
   }
 
   async expire(reason) {

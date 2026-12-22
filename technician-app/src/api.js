@@ -27,6 +27,8 @@ const normalizeDevice = (d) => ({
   siteId: d.site_id ?? null,
   access: d.access === 'any' ? 'any' : 'ask',
   control: d.control ?? null,
+  // Typed by the team: an email address, a phone number or a name. Shown as text only.
+  ownerContact: String(d.owner_contact ?? ''),
   os: d.os ?? null,
   machine: d.machine ?? null,
   appVersion: d.app_version ?? null,
@@ -79,6 +81,8 @@ export async function listPairings(core, account) {
 
 // Approves a waiting PC with the six digits its owner reads out.
 export const approveDevice = (core, account, id, confirm) => core.request(account, 'PATCH', `/api/devices/${id}`, { approve: { confirm } });
+// The relay trims it and refuses more than 200 characters. An empty one clears it.
+export const saveOwnerContact = (core, account, id, contact) => core.request(account, 'PATCH', `/api/devices/${id}`, { owner_contact: String(contact ?? '').trim() });
 
 export async function connectDevice(core, account, deviceId, { takeOver = false } = {}) {
   return (await core.tool(account, 'device_connect', { device_id: deviceId, ...(takeOver ? { take_over: true } : {}) })).data;

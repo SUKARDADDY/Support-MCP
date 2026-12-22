@@ -1430,6 +1430,30 @@ a `UPDATE` guarded on the session id when the session ends, in the same change a
 the `device_session_ended` row, and its alarm retries every 30 seconds until that
 works.
 
+**The owner message.** After that change has committed, and only for a session the
+PC attached to, the Session emails the PC's owner once (`src/owner-mail.js`). It
+first stores `owner_told: true`, so a retry, a later alarm or a restart of the
+object never sends a second mail, and a failure after that point sends none. It
+then reads, in one call to the device store, the PC's `owner_contact` and name, the
+team's name, the time zone of the PC's rules (its own, else `DEFAULT_TIME_ZONE`,
+else UTC) and the PC's `device_session_started` rows of the team log (the
+`audit_by_kind` index). The row of this session says who connected and whether it
+asked. The mail goes only when all of these hold: the session did not ask, the
+owner contact is exactly one email address (no name, no second address, no phone
+number), a mail provider is configured (`MAIL_PROVIDER`, the same one as the
+sign-in links, from `MAIL_FROM`), and the PC started at most 5 sessions without
+asking in the 24 hours up to and including this one. The mail is in English. It
+names who connected, the team, the PC, and when the session started and ended. It
+says that only the team can switch the PC back to asking first, and how to
+uninstall Support from the tray or the menu bar. It holds nothing about what was
+done: no command, path, note or summary. The session log gets one row of kind
+`owner_message` with the detail `sent`, `capped` (the sixth or later of the day)
+or `failed` (the database read or the provider failed). It never holds the
+address. No other row is written, in the team log or any table. A session that
+asked, a contact that is not one address and a deployment without a mail provider
+write no row. All of this runs in its own `try`, so it can neither delay the
+cleanup's retry nor write a second `device_session_ended` row.
+
 `ask` is true unless the PC's access is `any`, the caller holds
 `sessions.unattended` (with its second factor for an OAuth caller), and did not
 pass `ask:true`. A caller without the permission is not refused: the session asks.

@@ -27,6 +27,17 @@ PC on a customer's unattended machine.
   contact is set by a technician with `devices.manage` (`PATCH .../devices/<id>`
   with `owner_contact`). The PC cannot send it: `/device/pair` and
   `/device/update` answer 400 if it does.
+- **The owner message.** When a session that connected without asking ends,
+  and the PC's owner contact is exactly one email address, the relay emails the
+  owner. The mail says who connected, from which team, and when the session
+  started and ended. It says nothing about what was done. It also says that only
+  the team can switch the PC back to asking first, and how to uninstall Support
+  from the tray (the menu bar on a Mac). A session the person at the PC allowed
+  sends nothing. A PC gets at most 5 of these mails a day. The relay sends them
+  through the same mail provider as the sign-in links, so a deployment with no
+  mail provider sends none. A Mac is covered the same way, with no change to the
+  Mac app. In the technician app, the PC's page shows the owner contact, and
+  people who hold `devices.manage` can edit it there.
 - **Custom fields.** An admin (`fields.manage`) can add text fields to
   customers, sites or devices, such as "Contract until". A value is text of at
   most 500 characters, and a record type has at most 30 fields. Custom field

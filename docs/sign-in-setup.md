@@ -113,6 +113,11 @@ The relay mails only addresses that are invited, and shows the same page for
 every address. With `MAIL_PROVIDER` empty the email option is hidden and its
 addresses answer 404.
 
+The same provider and `MAIL_FROM` also send the owner message: one email to a
+saved PC's owner contact after a session that connected without asking, at most
+5 a day for one PC ([saved PCs](saved-pcs.md)). With `MAIL_PROVIDER` empty no
+owner message is sent.
+
 ## Add another mail provider
 
 A provider is one file and one line.

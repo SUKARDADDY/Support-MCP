@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { answerApproval, codeProblem, codedText, fetchCustomerRules, fetchCustomers, fetchPlaces, fetchDevices, fetchRules, isLiveTask, listApprovals, listPairings, messageOf, refusalText, removeOverride, saveRules, taskOnSession } from './api.js';
+import { answerApproval, codeProblem, codedText, fetchCustomerRules, fetchCustomers, fetchPlaces, fetchDevices, fetchRules, isLiveTask, listApprovals, listPairings, messageOf, refusalText, removeOverride, saveOwnerContact, saveRules, taskOnSession } from './api.js';
 import { hasKey } from './i18n/index.js';
 import { device } from './test-utils.jsx';
 
@@ -11,6 +11,14 @@ describe('api', () => {
     expect(out.map((d) => [d.name, d.online, d.status, d.access])).toEqual([['Front counter', true, 'active', 'any'], ['Back', false, 'pending', 'ask']]);
     expect(tool).toHaveBeenCalledTimes(2);
     expect(tool.mock.calls[1][2]).toEqual({ after: 'a'.repeat(20) });
+  });
+
+  test('a device keeps its owner contact as text, and a save sends only the trimmed contact', async () => {
+    const tool = vi.fn(async () => ({ data: { devices: [device({ owner_contact: 'dana@example.com' }), device({ id: 'b'.repeat(20), owner_contact: null })], next: null } }));
+    expect((await fetchDevices({ tool }, 'acc')).map((d) => d.ownerContact)).toEqual(['dana@example.com', '']);
+    const request = vi.fn(async () => ({ device: {} }));
+    await saveOwnerContact({ request }, 'acc', 'a'.repeat(20), '  dana@example.com ');
+    expect(request).toHaveBeenLastCalledWith('acc', 'PATCH', `/api/devices/${'a'.repeat(20)}`, { owner_contact: 'dana@example.com' });
   });
 
   test('sites carry their customer name', async () => {

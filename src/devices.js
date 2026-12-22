@@ -231,6 +231,21 @@ const EARLY_ENDS = Object.freeze({
   owner: 'the PC\'s owner ended the session',
 });
 const STOPPED_MESSAGE = 'this workspace is stopped; someone who can manage members must resume it';
+
+// The device_session_started row's text: the PC's id, its name as JSON, the session's first 8 characters and
+// whether the session asks. connect writes it and ownerMailFacts reads it back, both through these two, so
+// whether a session asked and how many sessions a PC started without asking come from the team log alone.
+export const startedDetail = ({ deviceId, name, sid, ask }) => `${deviceId} ${JSON.stringify(name)} ${sid.slice(0, 8)} ${ask ? 'asks' : 'does not ask'}`;
+// { deviceId, sid8, ask } from a row's text, or null for text this did not write. The end is matched first,
+// so a name that holds the same words cannot be mistaken for them: the name is always JSON, quotes escaped. A name may
+// hold U+2028 and U+2029, which JSON leaves as they are and a plain dot does not match, hence the s flag.
+const STARTED_RE = /^([a-z2-7]{20}) ".*" (\S{8}) (asks|does not ask)$/s;
+export function parseStartedDetail(detail) {
+  const m = STARTED_RE.exec(String(detail ?? ''));
+  return m ? { deviceId: m[1], sid8: m[2], ask: m[3] === 'asks' } : null;
+}
+// The window the owner mail's daily cap counts in (src/owner-mail.js).
+export const OWNER_MAIL_WINDOW_MS = 24 * HOUR_MS;
 // A customer or site, without its workspace column.
 const recordOut = ({ workspace, ...r }) => ({ ...r, fields: JSON.parse(r.fields) });
 
@@ -1114,7 +1129,7 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
           id: made.sid, by: actor, ask, expires_at: now + SESSION_WAIT_MS + SESSION_LIFE_MS, code: made.code, team: await team.workspaceName(slug),
         };
         return {
-          entries: [{ kind: 'device_session_started', detail: `${id} ${JSON.stringify(cur.name)} ${made.sid.slice(0, 8)} ${ask ? 'asks' : 'does not ask'}` }],
+          entries: [{ kind: 'device_session_started', detail: startedDetail({ deviceId: id, name: cur.name, sid: made.sid, ask }) }],
           guard: and(
             base,
             ask ? lit(true) : and(actorHas(slug, actor, UNATTENDED_PERMISSION), ["EXISTS (SELECT 1 FROM devices WHERE workspace = ? AND id = ? AND access = 'any')", [slug, id]]),
@@ -1169,6 +1184,32 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
         result: { ended: true },
       };
     });
+  }
+
+  // What the owner mail needs (src/owner-mail.js), read when a saved-PC session has ended: the PC's owner
+  // contact and name, the team's name, the time zone of the PC's rules, and from the team log's
+  // device_session_started rows (the audit_by_kind index) who started this session, when, whether it asked,
+  // and how many sessions the PC started without asking in the 24 hours up to and including this one.
+  // createdAt is when the Session object was made, just before its row was written, so no row older than a
+  // day before it can count. started is null when no row names this session. null when the PC is gone.
+  // Only reads, and nothing it returns is logged: the contact is personal data.
+  async function ownerMailFacts(slug, { deviceId, sid, createdAt }) {
+    const dev = await q(`SELECT d.name AS name, d.owner_contact AS owner_contact, ${RULES_COLUMNS} ${RULES_JOINS}`, slug, deviceId).first();
+    if (!dev) return null;
+    const { results } = await q("SELECT ts, actor, detail FROM audit WHERE workspace = ? AND kind = 'device_session_started' AND ts >= ? AND detail LIKE ? ORDER BY seq",
+      slug, createdAt - OWNER_MAIL_WINDOW_MS - MINUTE_MS, `${deviceId} %`).all();
+    const rows = results.map((r) => ({ ...r, parsed: parseStartedDetail(r.detail) })).filter((r) => r.parsed?.deviceId === deviceId);
+    const mine = rows.findLast((r) => r.parsed.sid8 === sid.slice(0, 8)) ?? null;
+    const unattended = mine ? rows.filter((r) => !r.parsed.ask && r.ts > mine.ts - OWNER_MAIL_WINDOW_MS && r.ts <= mine.ts).length : 0;
+    const zone = effectiveFromRows(
+      dev.team_rules_doc === null ? null : { doc: dev.team_rules_doc, rev: dev.team_rules_rev },
+      dev.customer_rules_doc === null ? null : { doc: dev.customer_rules_doc, rev: dev.customer_rules_rev },
+      { defaultTimeZone },
+    ).time_zone;
+    return {
+      contact: dev.owner_contact ?? '', pcName: dev.name, teamName: await team.workspaceName(slug), timeZone: zone,
+      started: mine ? { at: mine.ts, by: mine.actor, asked: mine.parsed.ask } : null, unattended,
+    };
   }
 
   // The session's first hello fixes its end at 24 hours from then. The pointer
@@ -1327,7 +1368,7 @@ export function deviceStore(db, team, { authSecret = '', hooks = null, defaultTi
 
   return {
     sessionRule, mayInvite, handOver,
-    connect, sessionEnded, pinSessionEnd,
+    connect, sessionEnded, pinSessionEnd, ownerMailFacts,
     listRecords, getRecord, addRecord, updateRecord, removeRecord,
     listFields, addField, updateField, removeField,
     listDevices, getDevice, liveSession, updateDevice, siteMoveChangesRules, removeDevice,
