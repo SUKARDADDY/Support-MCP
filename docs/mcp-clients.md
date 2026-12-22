@@ -203,6 +203,9 @@ in a session on a saved PC. A one-off link refuses them with `not_saved_pc`.
   takes `{session_id, program_id, timeout_s?}`. `timeout_s` is 10 to 600, default 300. Both
   return `{ok, exit_code}`, with a `detail` note when the installer wrote an error or left
   processes that were stopped, and run as SYSTEM, so the PC must be set to full control.
+  On a saved Mac, `install_program` takes a `.pkg`, `.dmg` or `.zip` that Gatekeeper accepts,
+  and `uninstall_program` keeps a removed app for 7 days. A Mac refuses `restart_pc` while
+  FileVault is on.
 - `close_program` takes `{session_id, name | pid, force?}` and returns `{ok, closed}`, with
   `still_running` when some of them did not close. Without
   `force` it asks the program to close. With it, the program ends at once and unsaved work is
@@ -245,7 +248,7 @@ session tools. `session_status` shows the PC's `rules` and the `approval` that w
 
 Rules are saved through the team API or the technician app's **Rules** screen, never through a
 tool, so text on a customer's screen cannot change them. See
-[Rules and approvals](../README.md#rules-and-approvals) and the
+[Rules and approvals](saved-pcs.md#rules-and-approvals) and the
 [security model](security-model.md#rules-and-approvals).
 
 ## Working together: people_list, session_participants, session_handover and escalation
@@ -422,6 +425,22 @@ does not publish your team names. The slugs are not secret, though: the protecte
 resource document for `/w/<slug>/mcp` answers 200 for a workspace that exists
 and 404 for one that does not, to anyone. Do not put anything in a slug you would
 not say aloud.
+
+## The technician app's address
+
+The technician app signs in the same way, but for its own address,
+`/app/w/<slug>` (`default` has one too), so its sign-in is a different grant from an AI
+client's. The consent page says the app works as you, including seeing PCs and their screens,
+pairing and approving PCs, changing how they can be reached and starting agent tasks as far as
+your role allows, and
+that it cannot change members, roles or agent keys. A token for the app is a 401 on `/mcp`,
+and an MCP client's token is a 401 on `/app`. Every `/app` route takes a bearer token only
+(no Access login, no cookie), refuses an `Origin` header, needs a JSON content type on a
+write, and serves members only, never open mode. A permission that needs a second factor
+needs the authenticator the app's sign-in was made with, and the built-in agent's tasks
+started from the app check the person at every step, exactly as they do for an MCP client.
+A new `scheduled` handler runs hourly (a Cron Trigger in `wrangler.toml`); see
+[Deploy your own](deploy.md#deploy-your-own).
 
 ## Try it locally
 
