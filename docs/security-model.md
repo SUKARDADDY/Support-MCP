@@ -379,7 +379,7 @@ apply to only one client say which.
     relay looks it up by its keyed hash across every workspace. With at most 20
     live codes in each of at most 501 workspaces (about 10,000), a random guess
     hits about 1 in 10^11. Keep a Cloudflare rate-limiting rule on `/device/` (see
-    the README) so guessing stays out of reach. A code that is unknown, used or
+    [Deploy](deploy.md), "Harden the zone") so guessing stays out of reach. A code that is unknown, used or
     expired gets the same answer. A code carries its creator's authority: it
     redeems only while that person still holds `devices.manage` in the
     workspace, checked when it is typed and again at commit, so removing the

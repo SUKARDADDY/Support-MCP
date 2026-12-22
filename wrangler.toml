@@ -1,6 +1,6 @@
 # Support-MCP relay Worker.
-# Before the first deploy, replace the four REPLACE_ME values (see README,
-# "Deploy your own"). The account comes from `wrangler login` or
+# Before the first deploy, replace the four REPLACE_ME values (see
+# docs/deploy.md). The account comes from `wrangler login` or
 # CLOUDFLARE_ACCOUNT_ID, so it is not pinned here.
 name = "support-mcp"
 main = "src/index.js"
