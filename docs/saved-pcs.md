@@ -180,7 +180,7 @@ the same way. `put_file` and `get_file` are checked against the protected folder
 a Windows tool such as `shutdown.exe` or `msiexec.exe`, never what looks like an uninstaller such as
 `unins000.exe`) and refuses arguments that restart or uninstall. For a vendor's `.exe` these checks
 are a guardrail, not a boundary: what it does with its own other arguments is its own.
-On a Mac, `install_program` takes a `.pkg`, `.dmg` or `.zip` that Gatekeeper accepts, and
+On a Mac, `install_program` takes a `.pkg`, `.mpkg`, `.dmg` or `.zip` that Gatekeeper accepts, and
 `uninstall_program` keeps a removed app for 7 days.
 
 **The PC enforces them too.** Every check-in answer carries the rules in force for that

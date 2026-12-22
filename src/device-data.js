@@ -8,13 +8,16 @@
 // A PC's sessions are found by their label, "PC <name> (<id>)". A label can be forged on a one-off
 // session, so each Session checks its own stored PC id before it exports or deletes anything.
 //
-// Export is paged and makes at most EXPORT_OBJECT_CALLS calls to Durable Objects a page: the tasks
-// first, then the session list and the sessions, then the team log rows that name the PC (D1 only).
+// Export is paged and makes at most EXPORT_OBJECT_CALLS calls to Durable Objects a page: the queue
+// items first (D1 only), then the tasks, then the session list and the sessions, then the team log rows
+// that name the PC (D1 only). A page is whole or it is an error: when a task, the list or a session cannot
+// be read the answer is 503, and the same cursor works again, so no export silently leaves a record out.
 // A session whose log is longer than one Session answer (EXPORT_ROWS) continues on the next page:
 // it appears again with the rows that follow.
 //
 // Erase deletes at once what the cleanup (src/purge.js) would delete later, up to ERASE_MAX tasks and
-// ERASE_MAX sessions a call, and says when more is left. A task row that still counts toward this
+// ERASE_MAX sessions a call, and says when more is left, which includes a record whose object could not be
+// asked. A task row that still counts toward this
 // month's spending cap is kept with its text blanked and its link to the PC cut, so the month's spend
 // does not drop, and goes with the cleanup. The team log keeps its rows, and gains device_data_erased.
 import { TeamError, teamFromEnv } from './workspace.js';
@@ -28,23 +31,27 @@ import { keepDays } from './purge.js';
 export const EXPORT_OBJECT_CALLS = 20;
 export const ERASE_MAX = PURGE_LIMIT_MAX;
 const AUDIT_PAGE = 500;
-const ESCALATIONS_MAX = 1000;
+const ESCALATIONS_PAGE = 1000;
 const LIST_KEY = /^\d+:[a-z0-9]+$/;
 const TASK_ID = /^[a-z2-7]{20}$/;
+// A place in a list ordered by [time, id], as tasks and queue items are (their ids have one shape).
+const isPlace = (v) => Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && TASK_ID.test(String(v[1]));
 
 const b64url = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64url = (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
 
-// The cursor of the next page: opaque to the caller, checked here. Phases: t (tasks, after [created_at, id]),
+// The cursor of the next page: opaque to the caller, checked here. Phases: e (queue items, after [opened_at, id]),
+// t (tasks, after [created_at, id]),
 // s (sessions, after the list key of the last finished session, and log after the row numbered `log` of the
 // next one), a (the team log, after seq).
 export const encodeCursor = (c) => b64url(JSON.stringify(c));
 function decodeCursor(text) {
-  if (text === null || text === '') return { p: 't', t: null };
+  if (text === null || text === '') return { p: 'e', e: null };
   let c;
   try { c = JSON.parse(unb64url(text)); } catch (_) { c = null; }
   const ok = c && typeof c === 'object' && (
-    (c.p === 't' && Array.isArray(c.t) && c.t.length === 2 && Number.isSafeInteger(c.t[0]) && TASK_ID.test(String(c.t[1])))
+    (c.p === 'e' && isPlace(c.e))
+    || (c.p === 't' && isPlace(c.t))
     || (c.p === 's' && (c.s === null || LIST_KEY.test(String(c.s))) && Number.isSafeInteger(c.log) && c.log >= 0)
     || (c.p === 'a' && Number.isSafeInteger(c.a) && c.a >= 0));
   if (!ok) throw new TeamError(400, 'bad_request', 'cursor must be the next value of an earlier page');
@@ -58,6 +65,16 @@ export function deviceData(env, team = teamFromEnv(env)) {
   const registry = (slug) => env.REGISTRY.get(env.REGISTRY.idFromName(registryName(slug)));
   const session = (sid) => env.SESSION.get(env.SESSION.idFromString(sid));
   const task = (slug, id) => env.AGENT_TASK.get(env.AGENT_TASK.idFromName(`task:${slug}:${id}`));
+  // An object's answer for the export, or 503. `absent` is what a 404 stands for: the object holds nothing.
+  async function read(what, ask, absent = undefined) {
+    let r = null;
+    try {
+      r = await ask();
+      if (r.ok) return await r.json();
+    } catch (_) { r = null; }
+    if (r?.status === 404 && absent !== undefined) return absent;
+    throw new TeamError(503, 'unavailable', `${what} could not be read; try again`);
+  }
   const post = (stub, path, body) => stub.fetch(`https://do${path}`, { method: 'POST', body: JSON.stringify(body) });
 
   // The PC and where it sits, or nulls for a PC that was removed.
@@ -77,19 +94,24 @@ export function deviceData(env, team = teamFromEnv(env)) {
   // One page of the export. withAudit: the caller holds audit.view.
   async function exportPage(slug, id, { cursor = null, withAudit = false } = {}) {
     let cur = decodeCursor(cursor);
-    const first = cursor === null || cursor === '';
     let left = EXPORT_OBJECT_CALLS;
     const out = {
       ...(await place(slug, id)),
       tasks: [], escalations: [], sessions: [], audit: withAudit ? [] : null, next: null, keep_days: keepDays(env),
     };
-    if (first) {
+    const stop = (next) => ({ ...out, next: encodeCursor(next) });
+
+    if (cur.p === 'e') {
+      const [at, after] = cur.e ?? [-1, ''];
       const { results } = await q(
         `SELECT * FROM escalations WHERE workspace = ? AND (device_id = ? OR task_id IN (SELECT id FROM agent_tasks WHERE workspace = ? AND device_id = ?))
-         ORDER BY opened_at, id LIMIT ?`, slug, id, slug, id, ESCALATIONS_MAX).all();
-      out.escalations = results.map(escalationOut);
+           AND (opened_at > ? OR (opened_at = ? AND id > ?))
+         ORDER BY opened_at, id LIMIT ?`, slug, id, slug, id, at, at, after, ESCALATIONS_PAGE + 1).all();
+      const taken = results.slice(0, ESCALATIONS_PAGE);
+      out.escalations = taken.map(escalationOut);
+      if (results.length > taken.length) return stop({ p: 'e', e: [taken.at(-1).opened_at, taken.at(-1).id] });
+      cur = { p: 't', t: null };
     }
-    const stop = (next) => ({ ...out, next: encodeCursor(next) });
 
     if (cur.p === 't') {
       const [at, after] = cur.t ?? [-1, ''];
@@ -99,11 +121,8 @@ export function deviceData(env, team = teamFromEnv(env)) {
       const taken = results.slice(0, left);
       for (const row of taken) {
         left -= 1;
-        let own = { instructions: null, steps: [], notes: [] };
-        try {
-          const r = env.AGENT_TASK ? await task(slug, row.id).fetch('https://do/export') : null;
-          if (r?.ok) own = await r.json();
-        } catch (_) { /* the row still answers; its object could not */ }
+        // A task object that was purged, or never started, answers 404: only the row is left of it.
+        const own = env.AGENT_TASK ? await read('a task', () => task(slug, row.id).fetch('https://do/export'), {}) : {};
         out.tasks.push({ ...taskOut(row), instructions: own.instructions ?? null, steps: own.steps ?? [], notes: own.notes ?? [] });
       }
       if (results.length > taken.length) return stop({ p: 't', t: [taken.at(-1).created_at, taken.at(-1).id] });
@@ -114,17 +133,15 @@ export function deviceData(env, team = teamFromEnv(env)) {
       // The list costs one call, and each session one more.
       if (left < 2) return stop(cur);
       left -= 1;
-      const list = await (await registry(slug).fetch(
+      const list = await read('the session list', () => registry(slug).fetch(
         `https://do/list?device=${id}&limit=${left}${cur.s ? `&after=${cur.s}` : ''}`,
-      )).json();
+      ));
       let done = cur.s;
       let logAfter = cur.log;
       for (const row of list.sessions ?? []) {
         if (left < 1) return stop({ p: 's', s: done, log: 0 });
         left -= 1;
-        const r = await post(session(row.sid), '/export', { device_id: id, after: logAfter, workspace: slug });
-        const answer = r.ok ? await r.json() : null;
-        if (!answer) throw new TeamError(503, 'unavailable', 'a session could not be read; try again');
+        const answer = await read('a session', () => post(session(row.sid), '/export', { device_id: id, after: logAfter, workspace: slug }));
         if (answer.ok) {
           out.sessions.push(answer.session);
           if (answer.next !== null) return stop({ p: 's', s: done, log: answer.next });
@@ -206,7 +223,7 @@ export function deviceData(env, team = teamFromEnv(env)) {
       if (!answer) more = true;
       else {
         sessions = answer.purged ?? 0;
-        if (answer.left) more = true;
+        if (answer.left || answer.waiting) more = true;
       }
     } catch (_) {
       more = true;

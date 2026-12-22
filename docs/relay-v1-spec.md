@@ -553,11 +553,11 @@ month is over. An error skips to the next item.
 
 | Object and route | Body | Answer |
 |---|---|---|
-| `Session` `POST /purge` | `{before: <ms> \| null, device_id?, workspace?}` | `{ok:true, purged:true}`, or `{ok:false, reason}` with `live`, `young`, `other_device` or `unknown`. It acts only when `state` is `ended`, `cleanup_pending` is not true, and `before` is null (an erase) or `ended_at < before`. With `device_id` its stored PC id must match. A session past its deadline is ended first. It runs `deleteAll()` (every key, every table and the alarm), creates the empty `log` table again and writes the tombstone `{state:"ended", purged_at, workspace}`. On `live` or `young` it pushes its state to the Registry, which gives its row a fresh `updated_at` |
+| `Session` `POST /purge` | `{before: <ms> \| null, device_id?, workspace?}` | `{ok:true, purged:true}`, or `{ok:false, reason}` with `live`, `young`, `other_device` or `unknown`. It acts only when `state` is `ended`, `cleanup_pending` is not true, and `before` is null (an erase) or `ended_at < before`. With `device_id` its stored PC id must match. A session past its deadline is ended first. It runs `deleteAll()` (every key, every table and the alarm), creates the empty `log` table again and writes the tombstone `{state:"ended", purged_at, workspace}`. On `live` or `young` it pushes its state to the Registry, which gives its row a fresh `updated_at`; `young` also carries `ended_at`, which the Registry then stores as the row's `updated_at`, so the row is due when the keep time is over |
 | `Session` `POST /export` | `{device_id, after, workspace?}` | `{ok:true, session:{sid, label, state, created_at, ended_at, ended_reason, machine, user, people, log:[{ts, kind, detail}]}, next}`: up to 500 log rows after row number `after`, `next` the row to go on from or null. `{ok:false, reason}` with `other_device`, `purged` or `unknown` |
 | `AgentTask` `POST /purge` | `{before: <ms> \| null}` | the same answers without `other_device`. It reads its own row: `live` while the row has not ended or its own cleanup is not done, `young` when the row ended at or after `before`. It runs `deleteAll()` and keeps no tombstone: a task id is never used again, and a purged task answers 404 |
 | `AgentTask` `GET /export` | | `{instructions, steps, notes}` |
-| `Registry` `POST /purge` | `{before, limit}` or `{device_id, limit}`, `workspace?` | `{purged, left, kept}`. With `before` it picks the rows whose `updated_at < before`, whatever their state, oldest first. With `device_id` it picks the rows whose label ends with `(<device_id>)`. It calls each row's Session `/purge` and deletes the row on `purged` or `unknown`. `left` says more rows matched than `limit` (at most 25); `kept` counts the rows a Session refused |
+| `Registry` `POST /purge` | `{before, limit}` or `{device_id, limit}`, `workspace?` | `{purged, left, kept, waiting}`. With `before` it picks the rows whose `updated_at < before`, whatever their state, oldest first. With `device_id` it picks the rows whose label ends with `(<device_id>)`. It calls each row's Session `/purge` and deletes the row on `purged` or `unknown`. `left` says more rows matched than `limit` (at most 25); `kept` counts the rows a Session refused; `waiting` counts the rows that stay though they are not another PC's: the Session could not be asked, or is live or young |
 | `Registry` `GET /list?device=<id>&after=&limit=` | | `{sessions, next}`: the rows whose label names the PC, oldest first, at most 100 a page |
 
 A tombstone answers `{ok:true, purged:true}` to every later `/purge`, whatever the body, so a list row that
@@ -566,9 +566,11 @@ outlived its session is cleared on the next run. `/create` on a tombstone answer
 
 **Export.** `GET .../devices/<id>/export?cursor=<opaque>` needs `devices.view` and `sessions.view`, and works
 for a removed PC's id (`device`, `customer` and `site` are then null). Each page makes at most 20 calls to
-session and task objects: the tasks first (each task: the public task shape plus `instructions`, `steps` and
-`notes`), then the session list and the sessions, then the team log rows whose detail names the PC (500 a
-page). `escalations` come on the first page only. A session is kept only when its own `/export` confirms the
+session and task objects: the queue items first (`escalations`, 1,000 a page), then the tasks (each task: the
+public task shape plus `instructions`, `steps` and `notes`), then the session list and the sessions, then the
+team log rows whose detail names the PC (500 a page). When a task, the session list or a session cannot be read
+the page is 503 `unavailable`, and the same cursor can be asked again: a page never leaves a record out. A task
+whose object is gone has `instructions` null and no steps or notes. A session is kept only when its own `/export` confirms the
 PC id, so a one-off session with a label that names the PC is left out. A session whose log does not fit one
 answer appears again on the next page with the rows that follow. `audit` is `null` unless the caller holds
 `audit.view`. `next` is null on the last page; a cursor the relay did not make is 400 `bad_request`.
@@ -581,8 +583,8 @@ with a task whose `ended_at` is null, is 409 `busy`, checked before the code is 
 25 task objects, then in one guarded change with the log row `device_data_erased` (the PC's id only) deletes
 the PC's notifications and queue items, deletes those tasks' rows, and keeps the rows that count toward this
 month's spending cap with `title` empty and `summary`, `end_reason`, `device_id` and `sid` null; then it asks
-the Registry to purge up to 25 of the PC's sessions. `more` is true when tasks or sessions are left, or the
-session list could not be reached. Neither route is in the technician app's reach, and neither is an MCP tool.
+the Registry to purge up to 25 of the PC's sessions. `more` is true when tasks or sessions are left, when one
+of them or the session list could not be reached, or when one is live again; send the call again. Neither route is in the technician app's reach, and neither is an MCP tool.
 
 ### Stop and resume
 
