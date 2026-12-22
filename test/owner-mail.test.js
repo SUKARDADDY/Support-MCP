@@ -259,6 +259,18 @@ test('a Mac\'s saved session is mailed the same way, with no change to the Mac c
   assert.match(m.sent[0].text, /in the menu bar on a Mac/);
 });
 
+test('a PC whose name holds a Unicode line break is mailed like any other, with the name on one line', async (t) => {
+  const m = await mailWorld(t);
+  const { w } = m;
+  for (const mark of ['\u2028', '\u2029', '\u0085']) {
+    const pc = await anyTimePc(w, OWNER, { name: `Reception${mark}PC` });
+    const sid = await session(w, pc);
+    assert.deepEqual(ownerRows(w, sid).map((r) => r.detail), ['sent']);
+    assert.equal(m.sent.at(-1).subject, 'Default connected to Reception PC without asking');
+  }
+  assert.equal(m.sent.length, 3);
+});
+
 test('a session the PC never attached to sends nothing', async (t) => {
   const m = await mailWorld(t);
   const { w } = m;

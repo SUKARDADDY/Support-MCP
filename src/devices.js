@@ -237,8 +237,9 @@ const STOPPED_MESSAGE = 'this workspace is stopped; someone who can manage membe
 // whether a session asked and how many sessions a PC started without asking come from the team log alone.
 export const startedDetail = ({ deviceId, name, sid, ask }) => `${deviceId} ${JSON.stringify(name)} ${sid.slice(0, 8)} ${ask ? 'asks' : 'does not ask'}`;
 // { deviceId, sid8, ask } from a row's text, or null for text this did not write. The end is matched first,
-// so a name that holds the same words cannot be mistaken for them: the name is always JSON, quotes escaped.
-const STARTED_RE = /^([a-z2-7]{20}) ".*" (\S{8}) (asks|does not ask)$/;
+// so a name that holds the same words cannot be mistaken for them: the name is always JSON, quotes escaped. A name may
+// hold U+2028 and U+2029, which JSON leaves as they are and a plain dot does not match, hence the s flag.
+const STARTED_RE = /^([a-z2-7]{20}) ".*" (\S{8}) (asks|does not ask)$/s;
 export function parseStartedDetail(detail) {
   const m = STARTED_RE.exec(String(detail ?? ''));
   return m ? { deviceId: m[1], sid8: m[2], ask: m[3] === 'asks' } : null;

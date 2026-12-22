@@ -21,7 +21,7 @@ export function ownerAddress(contact) {
 }
 
 // Names come from people and PCs, so they are kept to one line in the subject and escaped in the HTML.
-const oneLine = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+const oneLine = (v) => String(v ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
 const escapeHtml = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // "16 Dec 2026, 14:05" in the zone. A zone the runtime does not know falls back to UTC.
