@@ -8,6 +8,7 @@ import { RESEND_URL } from '../src/mail/resend.js';
 import { Session } from '../src/session.js';
 import { OWNER_MAILS_PER_DAY, ownerAddress, ownerMail } from '../src/owner-mail.js';
 import { parseStartedDetail, startedDetail } from '../src/devices.js';
+import { setRules } from './rules-world.js';
 
 const HOUR = 3_600_000;
 const MAIL_ENV = { MAIL_PROVIDER: 'resend', RESEND_API_KEY: 're_test', MAIL_FROM: 'support@relay.example.com', DEFAULT_TIME_ZONE: 'Asia/Jerusalem' };
@@ -257,6 +258,35 @@ test('a Mac\'s saved session is mailed the same way, with no change to the Mac c
   await w.tool(BOSS, 'session_end', { session_id: started.session_id });
   assert.equal(m.sent.length, 1);
   assert.match(m.sent[0].text, /in the menu bar on a Mac/);
+});
+
+test('the mail says that pictures were kept, and for how long, only when at least one was', async (t) => {
+  const m = await mailWorld(t);
+  const { w } = m;
+  const IMAGE = '/9j/4AAQ';
+  const run = async (days, { shoot = true } = {}) => {
+    await setRules(w, { keep_pictures_days: days });
+    const pc = await anyTimePc(w);
+    const { sid, welcome } = await w.attach(pc, BOSS, { caps: ['screen', 'lanes', 'redact'] });
+    if (shoot) {
+      const taking = w.tool(BOSS, 'screenshot', { session_id: sid });
+      await until(() => w.sessionFor(sid).session.httpCommands.screen !== null);
+      const generation = welcome.body.generation;
+      const frame = (await w.agent(sid, pc.key, { type: 'poll', generation, busy_lanes: [] })).body;
+      await w.agent(sid, pc.key, { type: 'result', generation, id: frame.id, ok: true, image_b64: IMAGE, mime: 'image/jpeg', width: 1280, height: 800 });
+      await taking;
+    }
+    await w.tool(BOSS, 'session_end', { session_id: sid });
+    return m.sent.at(-1);
+  };
+  const kept = await run(30);
+  assert.match(kept.text, /\n\nPictures of the screen were kept during this connection\. They are deleted within 30 days\.\n\n/);
+  assert.match(kept.html, /<p>Pictures of the screen were kept during this connection\. They are deleted within 30 days\.<\/p>/);
+  assert.ok(!JSON.stringify(kept).includes(IMAGE));
+  assert.match((await run(1)).text, /deleted within 1 day\./);
+  // On, and none was taken; and off.
+  for (const mail of [await run(30, { shoot: false }), await run(0)]) assert.ok(!/[Pp]ictures/.test(mail.text + mail.html));
+  assert.equal(m.sent.length, 4);
 });
 
 test('a PC whose name holds a Unicode line break is mailed like any other, with the name on one line', async (t) => {

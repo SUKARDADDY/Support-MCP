@@ -728,8 +728,8 @@ apply to only one client say which.
     a PC's id and name, the first 8 characters of the session id and identities.
     They never hold a code, a key, typed text or a screenshot. A session's own log
     keeps what a session's log always kept.
-  - *What is still open.* Owner messages are a later release. How long the relay
-    keeps a PC's records, and how a team exports or erases them, is in
+  - *What is still open.* How long the relay keeps a PC's records, and how a team
+    exports or erases them, is in
     [What the relay keeps, and for how long](#what-the-relay-keeps-and-for-how-long).
     The team's rules limit five actions and protected folders, not everything a
     session can do: [Rules and approvals](#rules-and-approvals) lists what they
@@ -787,11 +787,12 @@ apply to only one client say which.
     has no driver (made before 0.8.1, or in open mode) keeps the old behaviour until it ends, at most
     24 hours: there is no fallback to its creator, which would lock every old session.
   - *The watcher's picture is memory only.* The Session holds the last full screenshot in a
-    field of the object, never in its storage, D1 or KV, replaced by no zoom, never kept for
+    field of the object, replaced by no zoom, never held for
     `type_secret`, and dropped when the session ends or the object is evicted. It is read through
     `GET .../sessions/<sid>/frame`, only by the driver and by a person who joined and passes the
     rule, on the terms a screenshot is read, and not while the workspace or the relay is stopped.
-    The storage scan in the tests covers Session storage.
+    The relay stores no screenshot unless a team switches on kept pictures for its saved PCs
+    ([Kept pictures](#kept-pictures)). With that off, a scan in the tests finds none in Session storage.
   - *The queue holds ids, names and text from people and an agent.* An item has the PC and the
     session, who opened it, who claimed and closed it, and a note, a summary or a close note.
     Those texts are untrusted: they may repeat a customer's screen, and a reader shows them as text.
@@ -894,7 +895,8 @@ apply to only one client say which.
   an address was invited.
 - **A second factor for roles that can control sessions or manage the team.**
   A role that holds `sessions.control`, `sessions.unattended`, `members.manage`, `roles.manage`,
-  `devices.manage`, `fields.manage` or `rules.manage`, and a deployment admin, must enrol an authenticator app (TOTP, RFC 6238: SHA-1,
+  `devices.manage`, `fields.manage`, `rules.manage`, `data.manage` or `pictures.view`, and a
+  deployment admin, must enrol an authenticator app (TOTP, RFC 6238: SHA-1,
   30 seconds, six digits, one step either side). `authorizeSignIn` in
   `src/auth.js` refuses a sign-in that has not passed a code with "a second
   factor is required" for those permissions, and 2c calls the same check. Anyone
@@ -1124,8 +1126,10 @@ apply to only one client say which.
   current driver of its session can read it, and only as a real member holding
   `sessions.control` who passes the second factor, so nobody sees a PC's screen through the
   app who could not take a screenshot. It is not served while the workspace or the relay is
-  stopped. A test asserts that no D1 row, KV value, Durable Object storage entry or statement
-  holds image bytes. The picture goes to the app's window and nowhere else; the AI provider
+  stopped. A test asserts that with kept pictures off no D1 row, KV value, Durable Object storage
+  entry or statement holds image bytes. The relay stores no screenshot unless a team switches on
+  kept pictures for its saved PCs, and then the session keeps them, never the task
+  ([Kept pictures](#kept-pictures)). The task's picture goes to the app's window and nowhere else; the AI provider
   already sees the same screenshots (see the built-in agent section).
 - **Notifications hold names and short texts, and are kept 30 days.** The `notifications`
   table has one row per person per event: the workspace, the recipient's identity (a member
@@ -1211,9 +1215,10 @@ apply to only one client say which.
   ended. A screen row names the action and its target, such as `screenshot
   1280x800`, `click 640,412`, `key ctrl+s` or `ui_act invoke 12`. Typed text is
   recorded only as a length (`type 12 chars`), and `type_secret` is recorded
-  with no length and no text. The relay never stores a screenshot or any other
-  image: not in the audit log, not in the session's storage, not in the registry,
-  and it writes nothing about tool arguments or results to the Worker log. Rows for
+  with no length and no text. The relay stores no screenshot unless a team switches on
+  kept pictures for its saved PCs ([Kept pictures](#kept-pictures)), and never one in the
+  audit log or the registry. It writes nothing about tool arguments or results to the
+  Worker log. Rows for
   operator actions name the caller identity from the JWT. The machine, user
   and PowerShell version the client reports are cut to 100, 100 and 40
   characters. On the WebSocket only the first `hello` on each socket counts.
@@ -1239,8 +1244,9 @@ apply to only one client say which.
   up to 30 days even with `store: false`, keeps flagged images for review, and holds
   cached prompt state for up to 24 hours; Anthropic keeps requests and answers under
   its own terms. Check that you may share a customer's screen with that provider
-  before you start a task. The relay itself stores no screenshot and no typed text for
-  a task: the conversation lives in the task object's memory, and the stored step
+  before you start a task. A task stores no screenshot and no typed text, and the relay stores
+  no screenshot unless a team switches on kept pictures for its saved PCs: the conversation
+  lives in the task object's memory, and the stored step
   records hold the verb and a short detail only, as the session log does.
 - **The built-in agent acts as its starter and is bounded.** A task is the person who
   started it, using the same tools, role checks, workspace stop and operator stop as an
@@ -1306,7 +1312,8 @@ Each organisation that runs a relay picks its own keep time with `KEEP_DAYS` in 
 `wrangler.toml`: whole days, 90 by default. `0` keeps records forever, and a value that is
 not a whole number counts as 90. A cleanup on its own Cron Trigger (minute 47 of each hour,
 `src/purge.js`) deletes what ended more than `KEEP_DAYS` ago. Nothing here changes what the
-relay stores in the first place.
+relay stores in the first place. The one thing a team can add to it is
+[kept pictures](#kept-pictures), which are off by default.
 
 - **A session's records.** Each session's Durable Object holds its log (every `run` with its
   command text, file paths and sizes, screen actions, the reported PC and user names, who
@@ -1314,7 +1321,8 @@ relay stores in the first place.
   session list holds one row per session with its label, state, PC and user names and times.
   Both go `KEEP_DAYS` after the session ended. A live session, one that ended more recently,
   and one whose PC's pointer is not cleared yet are left alone: each session decides that
-  itself from its own state and end time.
+  itself from its own state and end time. Pictures a session kept go on their own dates, never
+  later than this ([Kept pictures](#kept-pictures)).
 - **A purged session leaves a tombstone.** Its object then holds three values: the state
   `ended`, the time it was purged and its workspace. The tombstone keeps the session's name
   from ever being made again, and every route reads it as an ended session with no log rows.
@@ -1347,12 +1355,14 @@ the technician app's sign-in gets 404 on them, and neither is an MCP tool.
 
 - **Export.** `GET /api/v1/w/<slug>/devices/<id>/export` needs `devices.view` and
   `sessions.view`. It returns the PC with its site and customer, its tasks with their steps
-  and notes, its queue items, and its sessions with every log row, as JSON pages: follow
+  and notes, its queue items, and its sessions with every log row and a list of the pictures each
+  kept (never the pictures themselves), as JSON pages: follow
   `next` until it is `null`. The team log rows that name the PC come only to a caller who
   holds `audit.view`. A session counts only when its own stored PC id is the PC's, so a
   one-off session whose label names the PC is left out. When a record cannot be read the
   page is refused with 503 and can be asked again, so an export never leaves one out silently.
-- **Erase.** `POST /api/v1/w/<slug>/devices/<id>/erase` deletes the same records now. It needs
+- **Erase.** `POST /api/v1/w/<slug>/devices/<id>/erase` deletes the same records now, kept pictures
+  included. It needs
   the permission `data.manage`, which only admins hold by default, a person (never a service
   token) and a fresh code from the person's own authenticator, as saving rules does. It is
   refused with `409 busy` while the PC has a live session or a running task, before the code
@@ -1362,6 +1372,62 @@ the technician app's sign-in gets 404 on them, and neither is an MCP tool.
   reason blanked and its link to the PC cut, and goes with the cleanup. The team log records
   `device_data_erased` with the PC's id, and keeps its earlier rows. An erase cannot be
   undone.
+
+### Kept pictures
+
+The relay stores no screenshot unless a team switches on kept pictures for its saved PCs. With the
+rule `keep_pictures_days` at 1 or more, a session keeps some of the screenshots taken in it for
+that many days, so that the team can look back at what was on the screen. A customer's rules can
+set another number or switch it off. It is off by default. The limits come first:
+
+- **Nothing on the PC tells the person there.** The question before a session, the corner window
+  and the tray do not mention it. Only the owner message after an unattended session does, when it
+  is sent. A team that switches this on should tell its customers itself, and follow the law where
+  they are.
+- **A Mac hides nothing, so its pictures show everything.** They are kept only while the rules
+  hide no program.
+- **Switching it off does not delete.** Off stops new pictures. Earlier ones go on their own
+  dates, or with an erase of the PC's records.
+- **A program hidden later still shows in earlier pictures.** The pictures kept before the list
+  changed stay as they were taken.
+- **A picture after a typed secret can still show the field it went into.** Nothing is kept for 60
+  seconds after `type_secret`. After that a field that shows its text is in the picture like
+  anything else. Text typed with `type_text` has no such pause.
+- **It is a sample, not a recording.** At most one picture every 10 seconds, taken only when
+  someone or the agent takes a screenshot or sends an input (the technician app takes one every 3
+  seconds while the driver has the session's tab open), and at most 60,000,000 base64 characters a
+  session (about 45 MB of images). When a session is full it keeps no more, and its log says
+  `full`.
+- **It takes space.** Cloudflare's free plan holds 5 GB across all objects, and a full account
+  fails every write, so sessions stop working, not only pictures. At 60 MB a session about 80 full
+  sessions fit at one time: less than one full session a day at 90 days, 2 to 3 a day at 30. Move
+  to Workers Paid before you switch this on for a busy team.
+
+What holds:
+
+- **What is kept.** Full screenshots of a saved PC's session, exactly as the PC sent them, with
+  the time, the date each is deleted, who took it and with which action. They are in that
+  session's own Durable Object and nowhere else: not in D1, KV, the session list, a log, a task or
+  an export.
+- **What is never kept.** A zoom, the picture of a `type_secret` and any within 60 seconds after
+  one, anything of a one-off link session, a picture from a Windows app below 1.1.0 (it cannot
+  hide programs), and any picture while the team's rules cannot be read. A session that was
+  already connected when the setting was switched on keeps none.
+- **How long.** Each picture gets its delete date when it is kept: the fewer of the days in force
+  when the PC connected and the days in force then. The longest a team can set is the deployment's
+  `KEEP_DAYS` (no limit when that is 0). If the operator lowers `KEEP_DAYS` later, the smaller
+  number holds for new pictures.
+- **Who can read them.** A person who holds `pictures.view`, which only admins hold by default and
+  which needs an authenticator, through the team API: `GET .../sessions/<sid>/pictures` and
+  `.../pictures/<n>`. A service token cannot, the technician app's sign-in gets 404, and no MCP
+  tool reads them, so an AI agent cannot either. Reading works after the session ended.
+- **The team log says who looked.** `session_pictures_viewed` with the session's id is written
+  before anything is shown, at most once an hour for each viewer and session. When it cannot be
+  written, nothing is shown.
+- **The owner message** says that pictures were kept and within how many days they are deleted,
+  when at least one was.
+- **Keeping never gets in the way.** It runs after the action's answer is made. A picture that
+  cannot be stored is dropped, and the session log says `not kept`.
 
 ## Rules and approvals
 
@@ -1375,7 +1441,8 @@ the restart and program tools (`not_saved_pc`). Bullets say what holds, and what
   `shutdown`, `install`, `uninstall`, `close_program`), each `allow`, `approve`,
   `approve_in_hours`, `outside_hours` or `never`, a list of protected programs, a list of
   protected folders and a list of hidden programs ([Hidden programs](#hidden-programs)) (at
-  most 50 entries each, 100, 260 and 100 characters). With nothing saved the
+  most 50 entries each, 100, 260 and 100 characters), and how many days pictures are kept
+  ([Kept pictures](#kept-pictures)). With nothing saved the
   four system actions are `approve`, `close_program` is `allow`, nothing is protected and
   there are no business hours. A field a customer sets replaces the team's whole field. An
   hour rule with no business hours behind it is refused when saved, and counts as `never` if
@@ -1561,7 +1628,8 @@ These limits come first:
   title in the taskbar and in other programs can still show a hidden program, when the picture
   catches them.
 - **Pictures taken earlier.** A picture held for the people watching a session is dropped at the
-  next screen action after the list changes, not sooner.
+  next screen action after the list changes, not sooner. Pictures a session kept
+  ([Kept pictures](#kept-pictures)) stay as they were taken until their own dates.
 
 What holds:
 

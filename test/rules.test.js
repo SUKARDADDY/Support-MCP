@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  DEFAULT_RULES, REFUSALS, RulesError, decide, effectiveRules, hoursUtc, installArgsProblem, installArgsProblemMac, installerProblem, installerProblemMac, isAppPath, isAppProgramId,
+  DEFAULT_RULES, REFUSALS, RulesError, decide, effectiveFromRows, effectiveRules, hoursUtc, installArgsProblem, installArgsProblemMac, installerProblem, installerProblemMac, isAppPath, isAppProgramId,
   isAppleProgramId, isTimeZone, localAbsolutePath, parseRules, parseStored, pathInside, resolveTimeZone, rulesTag,
 } from '../src/rules.js';
 
@@ -12,7 +12,7 @@ const cases = JSON.parse(readFileSync(new URL('./fixtures/rules-cases.json', imp
 // The cases of fields added after the shared file was made. The Mac client reads rules-cases.json, so that file stays
 // as it is and its documents are read here with each later field at its default.
 const later = JSON.parse(readFileSync(new URL('./fixtures/rules-cases-hidden.json', import.meta.url), 'utf8'));
-const withLater = (doc) => ({ ...doc, hidden_programs: doc.hidden_programs ?? [] });
+const withLater = (doc) => ({ ...doc, hidden_programs: doc.hidden_programs ?? [], keep_pictures_days: doc.keep_pictures_days ?? 0 });
 
 test('the shared file has the cases the plan names', () => {
   assert.ok(cases.decide.length >= 60);
@@ -149,17 +149,17 @@ for (const c of cases.hours) {
   });
 }
 
-for (const [c, expect] of [...cases.effective.map((c) => [c, withLater(c.expect)]), ...later.effective.map((c) => [c, c.expect])]) {
+for (const [c, expect] of [...cases.effective.map((c) => [c, withLater(c.expect)]), ...later.effective.map((c) => [c, withLater(c.expect)])]) {
   test(`effective: ${c.name}`, () => {
     const team = c.team === null ? null : parseRules(c.team);
     const customer = c.customer === null ? null : parseRules(c.customer, { override: true });
-    assert.deepEqual(effectiveRules(team, customer, { defaultTimeZone: c.default_time_zone, rev: c.rev }), expect);
+    assert.deepEqual(effectiveRules(team, customer, { defaultTimeZone: c.default_time_zone, keepPicturesMax: c.keep_pictures_max ?? null, rev: c.rev }), expect);
   });
 }
 
 // A team's document takes every later field at its default; an override keeps only the fields it sends.
 const laterNormal = (c) => (c.normalized && c.scope !== 'override' ? withLater(c.normalized) : c.normalized);
-for (const [c, normalized] of [...cases.validate.map((c) => [c, laterNormal(c)]), ...later.validate.map((c) => [c, c.normalized])]) {
+for (const [c, normalized] of [...cases.validate.map((c) => [c, laterNormal(c)]), ...later.validate.map((c) => [c, laterNormal(c)])]) {
   test(`validate: ${c.name}`, () => {
     const run = () => parseRules(c.doc, { override: c.scope === 'override' });
     if (c.ok) {
@@ -212,6 +212,23 @@ test('a damaged stored document is the defaults, or nothing for an override, nev
   assert.deepEqual(parseStored('{"restart":"banana"}'), DEFAULT_RULES);
   assert.deepEqual(parseStored('{not json', { override: true }), {});
   assert.deepEqual(parseStored('{"restart":"never"}', { override: true }), { restart: 'never' });
+});
+
+test('a stored value above a lowered KEEP_DAYS is still a readable document: only the days change, never the other rules', () => {
+  const stored = JSON.stringify(parseRules({ restart: 'never', protected_folders: ['C:\\Data'], hidden_programs: ['KeePass.exe'], keep_pictures_days: 90 }));
+  const row = { doc: stored, rev: 4 };
+  const before = effectiveFromRows(row, null, { keepPicturesMax: 90 });
+  const after = effectiveFromRows(row, null, { keepPicturesMax: 30 });
+  assert.equal(before.keep_pictures_days, 90);
+  assert.deepEqual(after, { ...before, keep_pictures_days: 30 });
+  assert.deepEqual([after.restart, after.protected_folders, after.hidden_programs], ['never', ['C:\\Data'], ['KeePass.exe']]);
+  assert.equal(effectiveFromRows(row, null).keep_pictures_days, 90, 'with no limit given it is what was saved');
+});
+
+test('keep_pictures_days is part of the tag', async () => {
+  const tag = (days, keepPicturesMax = null) => rulesTag(effectiveRules(parseRules({ keep_pictures_days: days }), null, { keepPicturesMax }));
+  assert.notEqual(await tag(0), await tag(30));
+  assert.equal(await tag(90, 30), await tag(30, 30), 'the value in force is what is hashed');
 });
 
 test('rulesTag: stable, content only, and it moves with the resolved time zone', async () => {

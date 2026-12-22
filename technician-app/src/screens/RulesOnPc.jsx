@@ -2,7 +2,7 @@ import { fetchCustomerRules, fetchRules } from '../api.js';
 import { useApp } from '../context.jsx';
 import { useLoad } from '../hooks.js';
 import { t } from '../i18n/index.js';
-import { ACTIONS, effective, hoursSummary } from '../rules.js';
+import { ACTIONS, effective, hoursSummary, picturesText } from '../rules.js';
 
 // What the team's rules allow on one saved PC, read only: the team's rules with its customer's own rules over them, as
 // the relay works them out (for a PC under a customer) or from the team's document (for a PC with no customer). The
@@ -21,7 +21,7 @@ export function RulesOnPc({ device }) {
       return { rules: r.effective, overridden: Object.keys(r.doc ?? {}).length > 0 };
     }
     const r = await fetchRules(core, account.id);
-    return { rules: effective(r.team.doc, null, r.defaultTimeZone), overridden: false };
+    return { rules: effective(r.team.doc, null, r.defaultTimeZone, r.keepPicturesMax), overridden: false };
   }, [core, account.id, known, customerId]);
   if (!known) return null;
   const rules = data?.rules;
@@ -42,6 +42,7 @@ export function RulesOnPc({ device }) {
             <div className="rules-row"><dt>{t('rules.programs_title')}</dt><dd>{(rules.protected_programs ?? []).join(', ') || t('rules.none')}</dd></div>
             <div className="rules-row"><dt>{t('rules.folders_title')}</dt><dd>{(rules.protected_folders ?? []).join(', ') || t('rules.none')}</dd></div>
             <div className="rules-row"><dt>{t('rules.hidden_title')}</dt><dd>{(rules.hidden_programs ?? []).join(', ') || t('rules.none')}</dd></div>
+            <div className="rules-row"><dt>{t('rules.pictures_title')}</dt><dd>{picturesText(rules.keep_pictures_days ?? 0)}</dd></div>
           </dl>
           <button type="button" className="linkish" onClick={() => go('rules')}>{t('rules.pc_open')}</button>
         </>

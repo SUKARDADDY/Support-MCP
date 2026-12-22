@@ -1,5 +1,5 @@
 {
-  "_readme": "Cases of the rules fields added after test/fixtures/rules-cases.json, which the Mac client reads and which stays as it was. Same shapes as that file's \"validate\" and \"effective\" cases, run by the relay (test/rules.test.js). hidden_programs: the programs a saved Windows PC blacks out in its pictures and will not let anyone click, type in or read; at most 50 entries of 1 to 100 characters, trimmed, repeats in any case dropped, [] by default, last in the field order. A customer override's list replaces the team's whole.",
+  "_readme": "Cases of the rules fields added after test/fixtures/rules-cases.json, which the Mac client reads and which stays as it was. Same shapes as that file's \"validate\" and \"effective\" cases, run by the relay (test/rules.test.js). hidden_programs: the programs a saved Windows PC blacks out in its pictures and will not let anyone click, type in or read; at most 50 entries of 1 to 100 characters, trimmed, repeats in any case dropped, [] by default, last in the field order. A customer override's list replaces the team's whole. keep_pictures_days: how many days a saved-PC session's screenshots are kept, a whole number from 0 (off, the default) to 999999, last in the field order; a customer's value replaces the team's, 0 included. An \"effective\" case may give keep_pictures_max, the deployment's KEEP_DAYS, which the value in force never passes. A case that does not name the field expects it at 0.",
   "validate": [
     {
       "name": "hidden: a team document without the field hides nothing",
@@ -415,6 +415,184 @@
       "normalized": {
         "restart": "never"
       }
+    },
+    {
+      "name": "pictures: off by default, last in the document",
+      "scope": "team",
+      "doc": {},
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 0
+      }
+    },
+    {
+      "name": "pictures: a number of days is kept, whatever KEEP_DAYS is",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": 30
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 30
+      }
+    },
+    {
+      "name": "pictures: 0 is off",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": 0
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 0
+      }
+    },
+    {
+      "name": "pictures: the largest number",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": 999999
+      },
+      "ok": true,
+      "normalized": {
+        "time_zone": null,
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 999999
+      }
+    },
+    {
+      "name": "pictures: one more than the largest",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": 1000000
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: below 0",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": -1
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: half a day",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": 1.5
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: a number as text",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": "30"
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: true",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": true
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: null",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": null
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: a list",
+      "scope": "team",
+      "doc": {
+        "keep_pictures_days": [
+          30
+        ]
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
+    },
+    {
+      "name": "pictures: an override may switch them off",
+      "scope": "override",
+      "doc": {
+        "keep_pictures_days": 0
+      },
+      "ok": true,
+      "normalized": {
+        "keep_pictures_days": 0
+      }
+    },
+    {
+      "name": "pictures: an override without the field leaves it out",
+      "scope": "override",
+      "doc": {
+        "hidden_programs": []
+      },
+      "ok": true,
+      "normalized": {
+        "hidden_programs": []
+      }
+    },
+    {
+      "name": "pictures: an override is checked too",
+      "scope": "override",
+      "doc": {
+        "keep_pictures_days": "7"
+      },
+      "ok": false,
+      "error": "keep_pictures_days must be a whole number of days from 0 (off) to 999999"
     }
   ],
   "effective": [
@@ -547,6 +725,202 @@
         "hidden_programs": [
           "KeePass.exe"
         ]
+      }
+    },
+    {
+      "name": "pictures: no rows keep none",
+      "team": null,
+      "customer": null,
+      "default_time_zone": "",
+      "keep_pictures_max": 90,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 0
+      }
+    },
+    {
+      "name": "pictures: the team's days are in force",
+      "team": {
+        "keep_pictures_days": 30
+      },
+      "customer": null,
+      "default_time_zone": "",
+      "keep_pictures_max": 90,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 30
+      }
+    },
+    {
+      "name": "pictures: a customer's days replace the team's",
+      "team": {
+        "keep_pictures_days": 30
+      },
+      "customer": {
+        "keep_pictures_days": 60
+      },
+      "default_time_zone": "",
+      "keep_pictures_max": 90,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 60
+      }
+    },
+    {
+      "name": "pictures: off for one customer",
+      "team": {
+        "keep_pictures_days": 30
+      },
+      "customer": {
+        "keep_pictures_days": 0
+      },
+      "default_time_zone": "",
+      "keep_pictures_max": 90,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 0
+      }
+    },
+    {
+      "name": "pictures: on for one customer only",
+      "team": {},
+      "customer": {
+        "keep_pictures_days": 7
+      },
+      "default_time_zone": "",
+      "keep_pictures_max": 90,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 7
+      }
+    },
+    {
+      "name": "pictures: a stored value above the deployment's limit counts as the limit",
+      "team": {
+        "keep_pictures_days": 90
+      },
+      "customer": null,
+      "default_time_zone": "",
+      "keep_pictures_max": 30,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 30
+      }
+    },
+    {
+      "name": "pictures: a customer's value is held to the limit too",
+      "team": {
+        "keep_pictures_days": 10
+      },
+      "customer": {
+        "keep_pictures_days": 90
+      },
+      "default_time_zone": "",
+      "keep_pictures_max": 30,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 30
+      }
+    },
+    {
+      "name": "pictures: no limit when the deployment keeps everything",
+      "team": {
+        "keep_pictures_days": 999999
+      },
+      "customer": null,
+      "default_time_zone": "",
+      "keep_pictures_max": null,
+      "rev": 5,
+      "expect": {
+        "rev": 5,
+        "time_zone": "UTC",
+        "hours": null,
+        "restart": "approve",
+        "shutdown": "approve",
+        "install": "approve",
+        "uninstall": "approve",
+        "close_program": "allow",
+        "protected_programs": [],
+        "protected_folders": [],
+        "hidden_programs": [],
+        "keep_pictures_days": 999999
       }
     }
   ]

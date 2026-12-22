@@ -8,24 +8,25 @@ import { Session } from '../src/session.js';
 import { createHandler } from '../src/app.js';
 import { buildAppDownload, buildDeviceDownload, normalizeWindowsMode, clientMode } from '../src/template.js';
 import { openD1 } from './d1-fake.js';
+import { sessionSql } from './session-sql.js';
 import { MAC_URL, macRelease, throwawayKey } from './release-fixture.js';
 
 const SID = 'a'.repeat(64), KEY = 'b'.repeat(64), ORIGIN = 'https://support.example.com';
 const bundle = JSON.parse(await readFile(new URL('../src/app-bundle.json', import.meta.url)));
 
 function fixture() {
-  const values = new Map(), logs = [];
+  const values = new Map(), own = sessionSql();
   const ctx = { getWebSockets: () => [], storage: {
     get: async k => Array.isArray(k) ? new Map(k.map(x => [x, values.get(x)])) : values.get(k),
     put: async o => { for (const [k, v] of Object.entries(o)) values.set(k, v); },
     setAlarm: async () => {}, deleteAlarm: async () => {},
-    sql: { exec(q, ...a) { if (q.startsWith('INSERT INTO log')) logs.push({ ts: a[0], kind: a[1], detail: a[2] }); return { toArray: () => logs.slice().reverse() }; } },
+    sql: own.sql,
   } };
   const registry = { idFromName: n => n, get: () => ({ fetch: async () => Response.json({ sessions: [] }) }) };
   const session = new Session(ctx, { REGISTRY: registry });
   const req = (path, body, key = '') => session.fetch(new Request(`https://do${path}`, { method: 'POST', headers: { 'X-Attach-Key': key }, body: JSON.stringify(body) }));
   const env = { DEV_SKIP_ACCESS: '1', DB: openD1(), REGISTRY: registry, SESSION: { idFromName: () => SID, idFromString: () => SID, get: () => ({ fetch: (r, opts) => session.fetch(typeof r === 'string' ? new Request(r, opts) : r) }) } };
-  return { session, values, logs, req, env };
+  return { session, values, get logs() { return own.rows('log'); }, req, env };
 }
 
 const newHandler = () => createHandler('powershell agent', bundle);

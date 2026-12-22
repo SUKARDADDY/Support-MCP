@@ -17,12 +17,14 @@
 // the stop switch and the agent's settings and models are not among them. The team's rules are:
 // the app reads them and, for an admin, saves them with a fresh authenticator code.
 //
-// One route is not a collection: GET sessions/<64 hex session id>/frame, the last full screenshot of a
+// Two routes under sessions/<64 hex session id> are not a collection. GET .../frame is the last full screenshot of a
 // live session, for the driver and for a person who joined it (src/session-people.js). It is held in the
 // session's memory, so a watcher's app reads it here and an AI client is not sent large images it did not ask for.
+// GET .../pictures and .../pictures/<n> are the screenshots a saved-PC session kept, when its team switched on kept
+// pictures (keep_pictures_days in the rules): for a person who holds pictures.view, on a live or an ended session.
 import { TeamError, identityKind, normalizeIdentity, teamFromEnv } from './workspace.js';
 import { ID_RE, devicesFromEnv } from './devices.js';
-import { deviceHooks } from './device-sessions.js';
+import { PICTURES_PAGE_MAX, deviceHooks } from './device-sessions.js';
 import { handleAgentApi } from './agent-api.js';
 import { assertSecondFactor } from './oauth.js';
 import { accountStore } from './accounts.js';
@@ -81,6 +83,32 @@ function itemId(segment) {
   return id;
 }
 
+// GET sessions/<session id>/pictures?after=&limit= and GET sessions/<session id>/pictures/<n>: the pictures a saved-PC
+// session kept (src/session.js, keepPicture). Not reached the way the frame is, because that needs a live session and
+// a place on it: these are read after the session ended, by a person who holds pictures.view and need not have been
+// there. The Session writes the team log's row before it answers, and answers 503 when it cannot. A session of another
+// workspace, a purged one and one that was never made are all 404. The technician app has no such route (appAllows).
+async function handlePictures({ env, team, slug, caller, app, method, url, item, extra, need }) {
+  if (app || extra.length > 2) throw new TeamError(404, 'not_found', 'not found');
+  const sid = decodeSegment(item);
+  if (!/^[0-9a-f]{64}$/.test(sid)) throw new TeamError(404, 'not_found', 'not found');
+  if (method !== 'GET') return notAllowed('GET');
+  await need(team, slug, caller, ['pictures.view']);
+  const viewer = normalizeIdentity(caller);
+  if (identityKind(viewer) !== 'person') throw new TeamError(403, 'forbidden', 'kept pictures are shown to a person, not to a service token');
+  let query;
+  if (extra.length === 2) {
+    if (!/^[1-9]\d{0,14}$/.test(extra[1])) throw new TeamError(404, 'not_found', 'not found');
+    query = { n: Number(extra[1]) };
+  } else {
+    query = { after: intParam(url, 'after', 0, 0, Number.MAX_SAFE_INTEGER), limit: intParam(url, 'limit', PICTURES_PAGE_MAX, 1, PICTURES_PAGE_MAX) };
+  }
+  const r = await deviceHooks(env).pictures(slug, sid, { viewer, ...query });
+  if (r?.status === 200) return json(r.body);
+  if (r?.status === 404) throw new TeamError(404, 'not_found', String(r.body?.error ?? 'not found'));
+  throw new TeamError(503, 'unavailable', String(r?.body?.code === 'unavailable' ? r.body.error : 'could not reach that session; try again'));
+}
+
 // Throws 403 unless the caller holds one of `permissions`. While the workspace
 // is open a caller holds only sessions.*, so `onOpen` says what an open
 // workspace means for the route: 'allow' (a read open to anyone, or the add
@@ -124,7 +152,8 @@ export function appAllows(collection, item, method, extra = []) {
   if (collection === undefined) return true; // who am I
   if (collection === 'sessions') {
     if (item === undefined || extra[0] === undefined) return false;
-    // The picture of a session, and the approval waiting on it: read it, and answer it by its id.
+    // The picture of a live session, and the approval waiting on it: read it, and answer it by its id. Not the
+    // pictures a session kept (sessions/<id>/pictures): those are the team API's.
     if (extra[0] === 'frame') return method === 'GET' && extra.length === 1;
     return extra[0] === 'approvals' && ((method === 'GET' && extra.length === 1) || (method === 'POST' && extra.length === 2));
   }
@@ -226,7 +255,7 @@ export async function handleApi(request, env, url, { accessCaller, isJsonContent
       return await handleAgentApi({ json, notAllowed, readBody, need, decodeSegment },
         { env, team, slug, caller, method, request, url, origin, segments, app });
     }
-    // The last picture of a live session. A session id is 64 hex characters, not a 20-character item id.
+    // The pictures of a session: the last one of a live session, and the kept ones. A session id is 64 hex characters, not a 20-character item id.
     if (collection === 'sessions') {
       // The approval waiting on a session (src/approvals.js): the technician app's route only, never the team API
       // an Access login or a service token uses, and never an MCP tool.
@@ -234,6 +263,7 @@ export async function handleApi(request, env, url, { accessCaller, isJsonContent
         if (!app) throw new TeamError(404, 'not_found', 'not found');
         return await handleApprovals({ env, team, slug, caller, app, method, request, item, extra, need });
       }
+      if (item !== undefined && extra[0] === 'pictures') return await handlePictures({ env, team, slug, caller, app, method, url, item, extra, need });
       if (item === undefined || extra.length !== 1 || extra[0] !== 'frame') throw new TeamError(404, 'not_found', 'not found');
       const sid = decodeSegment(item);
       if (!/^[0-9a-f]{64}$/.test(sid)) throw new TeamError(404, 'not_found', 'not found');

@@ -278,6 +278,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .hours-day { width: 92px; font-weight: 600; }
 .hours-closed { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); width: 88px; }
 .hours-row input[type="text"] { width: calc(5ch + 32px); text-align: center; font-family: var(--mono); }
+.rdays input[type="text"] { width: calc(6ch + 32px); }
 .rlist ul { list-style: none; margin: 0 0 8px; padding: 0; }
 .rlist li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--rule-2); }
 .rlist li:first-child { border-top: 0; }

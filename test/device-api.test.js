@@ -71,7 +71,7 @@ test('a technician code pairs a PC; it checks in, changes its own settings, and 
   // A team with no rules row: the defaults, in UTC, with no business hours.
   assert.deepEqual(rules, {
     rev: 0, time_zone: 'UTC', hours: null, restart: 'approve', shutdown: 'approve', install: 'approve', uninstall: 'approve',
-    close_program: 'allow', protected_programs: [], protected_folders: [], hidden_programs: [],
+    close_program: 'allow', protected_programs: [], protected_folders: [], hidden_programs: [], keep_pictures_days: 0,
   });
   assert.match(tag, /^[0-9a-f]{16}$/);
   assert.deepEqual([spans, until - serverTime], [[], 8 * 86400]);

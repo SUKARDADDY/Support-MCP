@@ -54,8 +54,10 @@ comes back from the PC reaches the model marked as untrusted data, and each task
 is shown, marked the same way, to the next task on that PC.
 
 **Screenshots go to your AI provider, from the relay.** The relay sends `store: false` to
-OpenAI and keeps no conversation at either provider, and stores no screenshot and no typed
-text. The providers' own retention still applies: OpenAI keeps abuse-monitoring logs for up
+OpenAI and keeps no conversation at either provider. A task stores no screenshot and no typed
+text: its last picture is in memory only. The relay stores no screenshot unless a team switches
+on [kept pictures](saved-pcs.md#kept-pictures) for its saved PCs, and then a session the agent
+drives keeps pictures like any other. The providers' own retention still applies: OpenAI keeps abuse-monitoring logs for up
 to 30 days even with `store: false`, and keeps flagged images for review. Check that you may
 share what is on a customer's screen with the team's provider. Details are in the
 [security model](security-model.md) and the

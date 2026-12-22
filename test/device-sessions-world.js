@@ -3,8 +3,8 @@
 // stand-in with every migration, and Access logins signed by a local key. Time
 // moves only when a test moves it. Nothing touches the network.
 import { createHash } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { openD1 } from './d1-fake.js';
+import { sessionSql } from './session-sql.js';
 import { createHandler } from '../src/app.js';
 import { Session } from '../src/session.js';
 import { Registry } from '../src/registry.js';
@@ -39,19 +39,20 @@ export async function accessToken(who) {
   return `${input}.${b64url(sig)}`;
 }
 
-// A stand-in for a Durable Object's context. Sockets are plain objects. deleteAll() empties the stored
-// values, the alarm and the log, and drops the log table as SQLite storage does: until CREATE TABLE runs
-// again, any other use of the table throws, as the real one would.
-function context({ sql } = {}) {
+// A stand-in for a Durable Object's context. Sockets are plain objects, and the SQL runs on a database of the object's own
+// (session-sql.js). deleteAll() empties the stored values and the alarm and drops every table, as SQLite storage does:
+// until CREATE TABLE runs again, any use of a table throws. `logs` is the session log's rows as they are now, and `shots`
+// the kept pictures' with their bytes.
+function context() {
   const values = new Map();
-  const logs = [];
   const sockets = [];
   const waited = []; // promises handed to waitUntil
   let alarm = null;
-  let rowid = 0; // the log's last row number, as SQLite counts it
-  let dropped = false;
+  const own = sessionSql();
   const ctx = {
-    values, logs, sockets, waited,
+    values, sockets, waited, tables: own.tables, rows: own.rows,
+    get logs() { return own.rows('log'); },
+    get shots() { return own.rows('shots'); },
     waitUntil: (promise) => { waited.push(promise); },
     alarm: () => alarm,
     storage: {
@@ -60,28 +61,16 @@ function context({ sql } = {}) {
       delete: async (key) => (Array.isArray(key) ? key.filter((k) => values.delete(k)).length : values.delete(key)),
       deleteAll: async () => {
         values.clear();
-        logs.length = 0;
+        own.drop();
         alarm = null;
-        if (!sql) dropped = true;
       },
-      setAlarm: async (deadline) => { alarm = deadline; },
+      // The runtime's own limit, with its own words.
+      setAlarm: async (deadline) => {
+        if (deadline >= Date.UTC(2189, 0, 1)) throw new TypeError("This API doesn't support dates after 2189.");
+        alarm = deadline;
+      },
       deleteAlarm: async () => { alarm = null; },
-      sql: sql ?? {
-        exec(query, ...args) {
-          if (query.startsWith('CREATE TABLE')) {
-            dropped = false;
-            return { toArray: () => [] };
-          }
-          if (dropped) throw new Error('no such table: log: SQLITE_ERROR');
-          if (query.startsWith('INSERT INTO log')) logs.push({ rowid: ++rowid, ts: args[0], kind: args[1], detail: args[2] });
-          else if (query.startsWith('SELECT ts,kind,detail')) return { toArray: () => logs.slice(-args[0]).reverse().map(({ rowid: _, ...r }) => r) };
-          else if (query.startsWith('SELECT rowid AS id, ts, kind, detail FROM log WHERE rowid > ?')) {
-            return { toArray: () => logs.filter((r) => r.rowid > args[0]).slice(0, args[1]).map(({ rowid: id, ...r }) => ({ id, ...r })) };
-          } else if (query.startsWith('UPDATE log SET')) Object.assign(logs.at(-1), { ts: args[0], detail: args[1] });
-          else throw new Error(`Unexpected SQL: ${query}`);
-          return { toArray: () => [] };
-        },
-      },
+      sql: own.sql,
     },
     getWebSockets: (tag) => sockets.filter((w) => !w.closed && (!tag || w.tags.includes(tag))),
     getTags: (ws) => ws.tags,
@@ -94,21 +83,6 @@ function context({ sql } = {}) {
 export function socket(tags) {
   const ws = { tags, sent: [], closed: false, closeCode: null, send: (d) => ws.sent.push(d), close: (code) => { ws.closed = true; ws.closeCode = code ?? null; } };
   return ws;
-}
-
-// The Registry's own SQLite, over node:sqlite.
-function registryContext() {
-  const sqlite = new DatabaseSync(':memory:');
-  return context({
-    sql: {
-      exec(query, ...args) {
-        const st = sqlite.prepare(query);
-        if (/^\s*(SELECT)/i.test(query)) return { toArray: () => st.all(...args).map((r) => ({ ...r })) };
-        st.run(...args);
-        return { toArray: () => [] };
-      },
-    },
-  });
 }
 
 // handlerOptions is createHandler's third argument (OAuth, a mailer, ...).
@@ -148,7 +122,7 @@ export async function world(t, { time = 1_800_000_000_000, env: extra = {}, memb
   };
   const registryFor = (name) => {
     if (!registries.has(name)) {
-      const ctx = registryContext();
+      const ctx = context();
       registries.set(name, { ctx, registry: new Registry(ctx, env) });
     }
     return registries.get(name);

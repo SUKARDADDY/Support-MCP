@@ -59,7 +59,7 @@ test('anyone who sees devices reads the team rules: the defaults with revision 0
   for (const who of [BOSS, TECH, VIEW, LEAD]) {
     const r = await w.api(who, 'GET', '/rules');
     assert.equal(r.status, 200, who);
-    assert.deepEqual(r.body, { rules: { rev: 0, doc: DEFAULTS, updated_at: null, updated_by: null }, overrides: [], default_time_zone: 'UTC' }, who);
+    assert.deepEqual(r.body, { rules: { rev: 0, doc: DEFAULTS, updated_at: null, updated_by: null }, overrides: [], default_time_zone: 'UTC', keep_pictures_max: 90 }, who);
   }
   assert.equal((await w.api('stranger@example.com', 'GET', '/rules')).status, 403);
   const zoned = await ready(t, { env: { DEFAULT_TIME_ZONE: 'Asia/Jerusalem' } });
@@ -152,6 +152,7 @@ test('a document that cannot be saved is refused before the code is spent, and a
     [{ hours: { mon: ['18:00', '08:00'] } }, /end after/],
     [{ unknown: 1 }, /unknown rules field/],
     [{ protected_folders: ['relative'] }, /absolute/],
+    [{ keep_pictures_days: '7' }, /whole number of days/],
     [{ protected_folders: ['C:\\'] }, /not a whole drive/],
     [{ protected_folders: ['C:\\Customer Data', 'd:/'] }, /not a whole drive/],
   ]) {

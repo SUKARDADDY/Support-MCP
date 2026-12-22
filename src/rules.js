@@ -7,10 +7,13 @@
 // The document (the API body and the PC's device.json):
 //   { time_zone: "Asia/Jerusalem" | null, hours: null | { mon: ["08:00", "18:00"], ... },
 //     restart, shutdown, install, uninstall, close_program: an action value,
-//     protected_programs: [name], protected_folders: [absolute path], hidden_programs: [name] }
+//     protected_programs: [name], protected_folders: [absolute path], hidden_programs: [name],
+//     keep_pictures_days: whole days, 0 for off }
 // hidden_programs names the programs whose windows a saved Windows PC blacks out in every picture and refuses to
 // click, type in or read (src/agent-app.cs Hiding). The relay only carries the list; src/session.js refuses the
 // screen tools to a client that cannot hide while the list is not empty. A Mac does not hide anything.
+// keep_pictures_days is the relay's alone: while it is 1 or more, a saved-PC session keeps some of its screenshots for
+// that many days (src/session.js keepPicture). A PC gets the field with its rules and does nothing with it.
 // A customer override is the same fields, all optional: a field it sets replaces the team's (a list
 // replaces, it never merges). rev is the row's revision and lives beside the document, not in it.
 //
@@ -41,8 +44,11 @@ export function powerDelay(v) {
 export const HOURS_HORIZON_S = 8 * 86400;
 const DAY_MS = 86_400_000;
 
-// hidden_programs came after the first rules release, so it is last in the order of a normalised document.
-const FIELDS = Object.freeze(['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs']);
+// hidden_programs and keep_pictures_days came after the first rules release, in that order, so they are last in the
+// order of a normalised document.
+const FIELDS = Object.freeze(['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs', 'keep_pictures_days']);
+// The most days a document can hold: the largest KEEP_DAYS the relay reads (keepDays, src/purge.js).
+export const KEEP_PICTURES_DAYS_MAX = 999_999;
 
 // The rules of a team with no row. The PC uses the same ones before its first rules arrive.
 export const DEFAULT_RULES = Object.freeze({
@@ -56,6 +62,7 @@ export const DEFAULT_RULES = Object.freeze({
   protected_programs: Object.freeze([]),
   protected_folders: Object.freeze([]),
   hidden_programs: Object.freeze([]),
+  keep_pictures_days: 0,
 });
 
 // What a refusal says, by code. The codes are part of the PC's wire (docs/relay-v1-spec.md).
@@ -213,6 +220,11 @@ export function hourRuleProblem(doc) {
 // field takes its default); with { override: true } only the fields sent are kept, since a customer
 // overrides some. Throws RulesError, with the message to show, on anything else. Returns the normalised
 // document in a fixed field order.
+//
+// The deployment's own limit on keep_pictures_days (KEEP_DAYS) is not checked here, because stored documents are read
+// back through this function: an operator who lowered KEEP_DAYS would make a stored document unreadable, and the team
+// would lose its protected folders and every other rule with it (parseStored). A save is held to the limit in
+// src/rules-store.js, and effectiveRules brings a stored value down to it.
 export function parseRules(input, { override = false } = {}) {
   if (!isObject(input)) throw bad('the rules must be an object');
   for (const key of Object.keys(input)) if (!FIELDS.includes(key)) throw bad(`unknown rules field: ${key.slice(0, 40)}`);
@@ -233,6 +245,9 @@ export function parseRules(input, { override = false } = {}) {
       out[field] = parseList(v, field, { max: PROGRAM_MAX, check: () => {} });
     } else if (field === 'hidden_programs') {
       out[field] = parseList(v, field, { max: PROGRAM_MAX, check: checkHidden });
+    } else if (field === 'keep_pictures_days') {
+      if (!Number.isInteger(v) || v < 0 || v > KEEP_PICTURES_DAYS_MAX) throw bad(`keep_pictures_days must be a whole number of days from 0 (off) to ${KEEP_PICTURES_DAYS_MAX}`);
+      out[field] = v;
     } else {
       out[field] = parseList(v, field, { max: FOLDER_MAX, check: checkFolder });
     }
@@ -260,14 +275,17 @@ export function parseStored(text, { override = false } = {}) {
 // The rules in force for one PC: the team's document with each field the customer's override sets
 // replacing it, the time zone resolved (its own, the deployment's, or UTC), and rev the revision to show.
 // team and customer are parsed documents (or null). An hour rule left without hours (the team dropped
-// them after the override was saved) counts as never, so a hole never loosens a rule.
-export function effectiveRules(team, customer = null, { defaultTimeZone = '', rev = 0 } = {}) {
+// them after the override was saved) counts as never, so a hole never loosens a rule. keepPicturesMax is the
+// deployment's longest keep_pictures_days (keepPicturesMax, src/purge.js), null for no limit: a stored value above it
+// counts as the limit, so no picture outlives the records of its session.
+export function effectiveRules(team, customer = null, { defaultTimeZone = '', keepPicturesMax = null, rev = 0 } = {}) {
   const merged = { ...DEFAULT_RULES, ...(team ?? {}), ...(customer ?? {}) };
   const out = { rev, time_zone: resolveTimeZone(merged.time_zone, defaultTimeZone), hours: merged.hours ? { ...merged.hours } : null };
   for (const a of ACTIONS) out[a] = !merged.hours && HOUR_VALUES.includes(merged[a]) ? 'never' : merged[a];
   out.protected_programs = [...merged.protected_programs];
   out.protected_folders = [...merged.protected_folders];
   out.hidden_programs = [...merged.hidden_programs];
+  out.keep_pictures_days = keepPicturesMax === null ? merged.keep_pictures_days : Math.min(merged.keep_pictures_days, keepPicturesMax);
   return out;
 }
 
@@ -275,11 +293,11 @@ export function effectiveRules(team, customer = null, { defaultTimeZone = '', re
 // is the two revisions added. Neither row's rev ever goes back (a removed override keeps its row with the
 // next rev, src/rules-store.js), so for the PCs of one customer it rises with every change of their rules
 // and never repeats. It is for display: the PC tells rules apart by rules_tag, a hash of their content.
-export function effectiveFromRows(teamRow, customerRow, { defaultTimeZone = '' } = {}) {
+export function effectiveFromRows(teamRow, customerRow, { defaultTimeZone = '', keepPicturesMax = null } = {}) {
   return effectiveRules(
     teamRow ? parseStored(teamRow.doc) : null,
     customerRow ? parseStored(customerRow.doc, { override: true }) : null,
-    { defaultTimeZone, rev: (teamRow?.rev ?? 0) + (customerRow?.rev ?? 0) },
+    { defaultTimeZone, keepPicturesMax, rev: (teamRow?.rev ?? 0) + (customerRow?.rev ?? 0) },
   );
 }
 
@@ -288,7 +306,7 @@ const canonical = (v) => (Array.isArray(v) ? `[${v.map(canonical).join(',')}]`
 
 // A short stable hash of an effective document's content (not its rev), time zone included. The PC
 // compares it to learn that its rules differ from the relay's, which also catches a change of the
-// deployment's DEFAULT_TIME_ZONE.
+// deployment's DEFAULT_TIME_ZONE, or of its KEEP_DAYS when that lowers keep_pictures_days.
 export async function rulesTag(effective) {
   const { rev: _rev, ...content } = effective;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(content)));

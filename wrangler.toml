@@ -67,7 +67,9 @@ EMERGENCY_STOP = ""
 # How many whole days the relay keeps a session's log, a built-in agent task's record and a closed queue
 # item after they end. Each deployment picks its own. 0 keeps them forever, and anything that is not a
 # whole number counts as 90. The team log is kept forever whatever this says. The cleanup runs on the
-# second Cron Trigger below (src/purge.js).
+# second Cron Trigger below (src/purge.js). It is also the most days a team may keep pictures of its saved
+# PCs' screens (keep_pictures_days in the rules, off by default); with 0 there is no limit. Kept pictures
+# take up to 60 MB a session, and the free plan holds 5 GB in all (docs/deploy.md).
 KEEP_DAYS = "90"
 # Secrets, set with `wrangler secret put <NAME>`, never here: AUTH_SECRET
 # (32 or more random characters), GOOGLE_CLIENT_SECRET, MICROSOFT_CLIENT_SECRET

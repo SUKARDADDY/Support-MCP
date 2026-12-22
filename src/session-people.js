@@ -236,7 +236,8 @@ export function sessionPeople(env, { devTtlMs = 0 } = {}) {
 
   // ---- the picture a watcher sees -------------------------------------------------------------------
   // { rev, at, mime, data } of the last full screenshot. For the driver and for a person who joined, under the
-  // rule apart from the attached requirement. Held in the Session's memory only; 404 no_frame when there is none.
+  // rule apart from the attached requirement. This one is held in the Session's memory only (the pictures a team may
+  // choose to keep are another route, handlePictures in src/api.js); 404 no_frame when there is none.
   async function frame(slug, actor, sidArg, caps = {}) {
     if (String(env.EMERGENCY_STOP ?? '') !== '') throw new TeamError(503, 'relay_stopped', RELAY_STOPPED);
     if ((await team.stopState(slug)).stopped) throw new TeamError(409, 'stopped', STOPPED);

@@ -4,10 +4,11 @@
 //
 // A document: { time_zone: name | null, hours: null | { mon: ['08:00', '18:00'], ... }, restart, shutdown, install,
 // uninstall, close_program: an action value, protected_programs: [name], protected_folders: [path],
-// hidden_programs: [name] }. A customer's override has the same fields, each optional: a field it sets replaces the
-// team's, a list replaces and never merges. hidden_programs are blacked out in a saved Windows PC's pictures; a Mac
-// does not hide them.
-import { t } from './i18n/index.js';
+// hidden_programs: [name], keep_pictures_days: whole days, 0 for off }. A customer's override has the same fields, each
+// optional: a field it sets replaces the team's, a list replaces and never merges. hidden_programs are blacked out in a
+// saved Windows PC's pictures; a Mac does not hide them. keep_pictures_days is how long the relay keeps some of a
+// saved-PC session's screenshots; the most a relay allows comes with its rules (keepPicturesMax, null for no limit).
+import { t, tn } from './i18n/index.js';
 
 export const ACTIONS = ['restart', 'shutdown', 'install', 'uninstall', 'close_program'];
 export const VALUES = ['allow', 'approve', 'approve_in_hours', 'outside_hours', 'never'];
@@ -38,7 +39,7 @@ export function hiddenProblem(name) {
   const text = String(name).trim();
   return /[\\/]/.test(text) || !text.replace(/[. ]+$/, '').replace(/\.exe$/i, '') ? { key: 'rules.err_hidden_path', vars: { name } } : null;
 }
-export const FIELDS = ['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs'];
+export const FIELDS = ['time_zone', 'hours', ...ACTIONS, 'protected_programs', 'protected_folders', 'hidden_programs', 'keep_pictures_days'];
 // The lists of a document, each of at most LIST_MAX entries.
 const LISTS = ['protected_programs', 'protected_folders', 'hidden_programs'];
 
@@ -54,31 +55,42 @@ export const DEFAULT_DOC = Object.freeze({
   protected_programs: [],
   protected_folders: [],
   hidden_programs: [],
+  keep_pictures_days: 0,
 });
+// The days a team starts from when it switches kept pictures on, unless its relay allows fewer.
+export const PICTURES_DAYS_START = 30;
 
 // The team's document filled out with its defaults.
 export const teamDoc = (doc) => ({ ...DEFAULT_DOC, ...(doc ?? {}), ...Object.fromEntries(LISTS.map((f) => [f, [...(doc?.[f] ?? [])]])) });
 
-// The document a save sends. A team's empty hidden list is left out: the relay's default is the same empty list, and a
-// relay older than 1.1.0 refuses a field it does not know. A customer's document is sent as it is, since an empty list
-// there replaces the team's.
+// The document a save sends. A team's empty hidden list and its kept pictures while they are off are left out: the
+// relay's defaults are the same, and a relay older than 1.1.0 refuses a field it does not know. A customer's document is
+// sent as it is, since an empty list or a 0 there replaces the team's.
 export function docToSave(doc, customer) {
-  if (customer || (doc.hidden_programs ?? []).length) return doc;
-  const { hidden_programs: _empty, ...rest } = doc;
-  return rest;
+  if (customer) return doc;
+  const out = { ...doc };
+  if (!(out.hidden_programs ?? []).length) delete out.hidden_programs;
+  if (!out.keep_pictures_days) delete out.keep_pictures_days;
+  return out;
 }
 
 // The rules in force for a customer: the team's with each field the override sets replacing it. An hour rule left
-// without hours counts as never, as the relay reads it. `defaultTimeZone` is the deployment's.
-export function effective(team, override, defaultTimeZone = 'UTC') {
+// without hours counts as never, as the relay reads it. `defaultTimeZone` is the deployment's, and `keepPicturesMax` the
+// most days it keeps pictures: a saved value above it counts as that.
+export function effective(team, override, defaultTimeZone = 'UTC', keepPicturesMax = null) {
   const merged = { ...teamDoc(team), ...(override ?? {}) };
   const out = { time_zone: merged.time_zone || defaultTimeZone || 'UTC', hours: merged.hours ? { ...merged.hours } : null };
   for (const a of ACTIONS) out[a] = !merged.hours && HOUR_VALUES.includes(merged[a]) ? 'never' : merged[a];
   out.protected_programs = [...merged.protected_programs];
   out.protected_folders = [...merged.protected_folders];
   out.hidden_programs = [...(merged.hidden_programs ?? [])];
+  const days = Number.isInteger(merged.keep_pictures_days) ? merged.keep_pictures_days : 0; // text while it is being typed
+  out.keep_pictures_days = keepPicturesMax === null ? days : Math.min(days, keepPicturesMax);
   return out;
 }
+
+// How long pictures are kept, in words: "Off", "1 day", "30 days".
+export const picturesText = (days) => (days ? tn('rules.pictures_days', days) : t('rules.pictures_off'));
 
 // Every time zone the platform knows, plus UTC, sorted.
 let zones = null;
@@ -109,7 +121,7 @@ const minutes = (v) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3));
 
 // The first thing wrong with a document that is about to be saved, as { key, vars } for t(), or null. `merged` is the
 // document in force (the team's, or the team's with the override), which is what an hour value needs hours from.
-export function problemWith(doc, merged) {
+export function problemWith(doc, merged, { keepPicturesMax = null } = {}) {
   if (doc.time_zone && !timeZones().includes(doc.time_zone)) return { key: 'rules.err_zone', vars: { zone: doc.time_zone } };
   if (doc.hours) {
     for (const day of DAYS) {
@@ -134,6 +146,9 @@ export function problemWith(doc, merged) {
     const problem = folderProblem(folder);
     if (problem) return problem;
   }
+  const days = doc.keep_pictures_days ?? 0;
+  if (!Number.isInteger(days) || days < 0) return { key: 'rules.err_pictures_days', vars: {} };
+  if (keepPicturesMax !== null && days > keepPicturesMax) return { key: 'rules.err_pictures_max', vars: { max: keepPicturesMax } };
   return null;
 }
 

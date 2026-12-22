@@ -59,6 +59,9 @@ describe('api', () => {
     expect(out.team).toEqual({ rev: 2, doc: { restart: 'never' }, updatedAt: 5, updatedBy: 'boss@example.com' });
     expect(out.overrides.get('k')).toEqual({ rev: 1, doc: { shutdown: 'allow' }, updatedAt: 6, updatedBy: 'boss@example.com' });
     expect(out.defaultTimeZone).toBe('Asia/Jerusalem');
+    // The most days pictures may be kept: null for no limit, and for an older relay, which sends none.
+    expect(out.keepPicturesMax).toBeNull();
+    for (const [sent, max] of [[90, 90], [null, null], ['90', null]]) expect((await fetchRules({ request: async () => ({ rules: { rev: 0, doc: {} }, keep_pictures_max: sent }) }, 'acc')).keepPicturesMax).toBe(max);
     // No overrides, and no zone sent: UTC. An answer with no rules is an error, not defaults.
     expect((await fetchRules({ request: async () => ({ rules: { rev: 0, doc: {} } }) }, 'acc')).defaultTimeZone).toBe('UTC');
     await expect(fetchRules({ request: async () => ({}) }, 'acc')).rejects.toThrow(/rules are missing/);

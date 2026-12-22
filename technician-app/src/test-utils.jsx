@@ -88,9 +88,9 @@ export async function rulesCall(state, account, method, customerId, body) {
   const rules = state.rulesFor?.(account) ?? state.rules; // a test may give each team its own
   const row = customerId ? rules.overrides[customerId] ?? { rev: 0, doc: {}, updated_at: null, updated_by: null } : rules.team;
   if (method === 'GET' && !customerId) {
-    return { rules: structuredClone(rules.team), overrides: Object.entries(rules.overrides).map(([id, o]) => ({ customer_id: id, ...structuredClone(o) })), default_time_zone: rules.defaultTimeZone };
+    return { rules: structuredClone(rules.team), overrides: Object.entries(rules.overrides).map(([id, o]) => ({ customer_id: id, ...structuredClone(o) })), default_time_zone: rules.defaultTimeZone, ...(rules.keepPicturesMax === undefined ? {} : { keep_pictures_max: rules.keepPicturesMax }) };
   }
-  if (method === 'GET') return { customer_id: customerId, ...structuredClone(row), effective: { rev: rules.team.rev + row.rev, ...effective(rules.team.doc, row.doc, rules.defaultTimeZone) } };
+  if (method === 'GET') return { customer_id: customerId, ...structuredClone(row), effective: { rev: rules.team.rev + row.rev, ...effective(rules.team.doc, row.doc, rules.defaultTimeZone, rules.keepPicturesMax ?? null) } };
   if (state.saveGate) await state.saveGate;
   if (body.rev !== row.rev) throw relayFail(409, 'stale', 'the rules changed since you read them; read them again');
   if (body.code !== state.goodCode) throw relayFail(403, 'second_factor', 'that code is wrong or was already used; wait for the next one from your authenticator');
@@ -136,7 +136,7 @@ export function fakeCore(initial = {}) {
     models: { models: [{ provider: 'anthropic', id: 'claude-sonnet' }], default_model: 'claude-sonnet', starters_pick_model: true, tasks: [], caps: {} },
     tasks: [],
     // The team's rules and the customers' overrides, as /rules answers; `goodCode` is the authenticator code the relay accepts once.
-    rules: { team: { rev: 0, doc: structuredClone(DEFAULT_DOC), updated_at: null, updated_by: null }, overrides: {}, defaultTimeZone: 'UTC' },
+    rules: { team: { rev: 0, doc: structuredClone(DEFAULT_DOC), updated_at: null, updated_by: null }, overrides: {}, defaultTimeZone: 'UTC', keepPicturesMax: 90 }, // keepPicturesMax undefined: a relay before 1.1.0 sends none
     goodCode: GOOD_CODE,
     approvals: {}, // session id -> the approval waiting on it
     autostart: false,
