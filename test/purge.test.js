@@ -71,6 +71,7 @@ test('a session that ended 91 days ago is purged to a tombstone and its list row
   assert.ok(w.sessionFor(old).ctx.logs.length > 3);
   w.advance(2 * DAY);
   const young = await pcSession(w, pc);
+  const youngEnd = w.now();
   w.advance(89 * DAY);
   const live = (await w.tool(BOSS, 'device_connect', { device_id: pc.id })).session_id;
   assert.equal(w.stateOf(live), 'waiting');
@@ -87,7 +88,7 @@ test('a session that ended 91 days ago is purged to a tombstone and its list row
   const y = w.sessionFor(young).ctx;
   assert.equal(y.values.get('device_id'), pc.id);
   assert.ok(y.logs.length > 3);
-  assert.equal(rowOf(w, young).updated_at, w.now(), 'a young session pushes its row to the back of the queue');
+  assert.equal(rowOf(w, young).updated_at, youngEnd, 'a young session\'s row is due by when it ended');
   assert.equal(w.stateOf(live), 'waiting');
   assert.equal(rowOf(w, live).updated_at, w.now(), 'so does a live one');
   // What the technician sees: the old session is not listed, and reads as ended with no rows.
@@ -95,6 +96,11 @@ test('a session that ended 91 days ago is purged to a tombstone and its list row
   assert.ok(!listed.includes(old) && listed.includes(young) && listed.includes(live));
   const status = await (await stub(w, old).fetch('https://do/status?workspace=default&log_tail=500')).json();
   assert.deepEqual([status.state, status.log, status.machine, status.device_id], ['ended', [], null, undefined]);
+  // So being asked early does not buy it more time: it goes once its own 90 days are over.
+  w.advance(DAY + HOUR);
+  await cleanup(w);
+  assert.equal(w.sessionFor(young).ctx.logs.length, 0);
+  assert.equal(rowOf(w, young), undefined);
 });
 
 test('a session judges itself: live, young, still cleaning up and another workspace\'s all refuse, and a deadline that passed ends it first', async (t) => {
@@ -105,7 +111,7 @@ test('a session judges itself: live, young, still cleaning up and another worksp
   assert.equal(w.stateOf(live), 'attached');
   // Its 24 hours pass: the purge ends it, and it is then too young.
   w.advance(25 * HOUR);
-  assert.deepEqual(await call(w, live, '/purge', { before: w.now() - DAY }), { ok: false, reason: 'young' });
+  assert.deepEqual(await call(w, live, '/purge', { before: w.now() - DAY }), { ok: false, reason: 'young', ended_at: w.now() });
   assert.deepEqual([w.stateOf(live), w.reasonOf(live)], ['ended', 'max_time']);
   // Its cleanup could not clear the PC's pointer yet: it keeps everything until that is done.
   w.sessionFor(live).ctx.values.set('cleanup_pending', true);

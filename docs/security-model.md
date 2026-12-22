@@ -1334,13 +1334,14 @@ the technician app's sign-in gets 404 on them, and neither is an MCP tool.
   and notes, its queue items, and its sessions with every log row, as JSON pages: follow
   `next` until it is `null`. The team log rows that name the PC come only to a caller who
   holds `audit.view`. A session counts only when its own stored PC id is the PC's, so a
-  one-off session whose label names the PC is left out.
+  one-off session whose label names the PC is left out. When a record cannot be read the
+  page is refused with 503 and can be asked again, so an export never leaves one out silently.
 - **Erase.** `POST /api/v1/w/<slug>/devices/<id>/erase` deletes the same records now. It needs
   the permission `data.manage`, which only admins hold by default, a person (never a service
   token) and a fresh code from the person's own authenticator, as saving rules does. It is
   refused with `409 busy` while the PC has a live session or a running task, before the code
   is spent. One call takes up to 25 tasks and 25 sessions, and says `more: true` when the
-  rest needs another call. It works for the id of a PC that was removed. A task row that
+  rest needs another call, or when a session or task could not be reached. It works for the id of a PC that was removed. A task row that
   still counts toward this month's spending cap is kept with its title, summary and end
   reason blanked and its link to the PC cut, and goes with the cleanup. The team log records
   `device_data_erased` with the PC's id, and keeps its earlier rows. An erase cannot be
