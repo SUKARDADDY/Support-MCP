@@ -18,6 +18,9 @@ export const PERMISSIONS = Object.freeze([
   'sessions.end',
   'sessions.unattended',
   'rules.manage',
+  // Export and erase what the relay holds about one PC (src/device-data.js). Only admins hold it by default:
+  // it can delete the record of a technician's own work.
+  'data.manage',
 ]);
 
 export const ADMIN_ROLE = 'admin';
@@ -54,8 +57,9 @@ export const BUILTIN_ROLES = Object.freeze({
 // devices.manage and fields.manage, so a person whose role holds either must
 // enrol an authenticator: the technician app reaches the team API for saved PCs
 // with its OAuth sign-in, and that sign-in has to carry the factor. Saving rules
-// asks for more, on every path: a fresh code in the request itself (src/api.js).
-export const FACTOR_PERMISSIONS = Object.freeze(['sessions.control', 'members.manage', 'roles.manage', 'devices.manage', 'fields.manage', UNATTENDED_PERMISSION, 'rules.manage']);
+// and erasing a PC's records (data.manage) ask for more, on every path: a fresh
+// code in the request itself (src/api.js).
+export const FACTOR_PERMISSIONS = Object.freeze(['sessions.control', 'members.manage', 'roles.manage', 'devices.manage', 'fields.manage', UNATTENDED_PERMISSION, 'rules.manage', 'data.manage']);
 export const needsSecondFactor = (permission) => FACTOR_PERMISSIONS.includes(permission);
 
 export const ROLE_ID_RE = /^[a-z0-9-]{1,40}$/;

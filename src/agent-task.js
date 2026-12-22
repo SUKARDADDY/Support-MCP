@@ -160,7 +160,9 @@ export class AgentTask {
       if (request.method === 'POST' && url.pathname === '/check') return await this.doCheck(request);
       await this.load();
       if (request.method === 'POST' && url.pathname === '/start') return await this.doStart(request);
+      if (request.method === 'POST' && url.pathname === '/purge') return await this.doPurge(request);
       if (!this.cfg) return json({ error: 'no such task' }, 404);
+      if (request.method === 'GET' && url.pathname === '/export') return this.doExport();
       if (request.method === 'GET' && url.pathname === '/status') return await this.doStatus(url);
       if (request.method === 'GET' && url.pathname === '/frame') return this.doFrame();
       if (request.method === 'POST' && url.pathname === '/wake') return await this.doWake();
@@ -230,6 +232,38 @@ export class AgentTask {
     }
     await this.save();
     return json(this.view());
+  }
+
+  // ---- keeping and erasing ------------------------------------------------------------------
+  // Internal POST /purge { before }, from the hourly cleanup (src/purge.js, before in ms) and the erase of one PC
+  // (src/device-data.js, before: null). The task decides for itself from its own row, which holds its end time:
+  // it deletes only once the row has ended (before then, or at any time for an erase) and its own cleanup is
+  // done, so a task still ending its session keeps what it needs. It deletes all its storage (the instructions,
+  // the steps, the notes, the alarm) with deleteAll(). No tombstone is needed: a task's name is never used again,
+  // and a purged task answers 404 like one that was never started. Answers { ok: true, purged: true }, or
+  // { ok: false, reason: 'live' | 'young' | 'unknown' }.
+  async doPurge(request) {
+    let b = {};
+    try { b = await request.json(); } catch (_) { /* treated as a bad request below */ }
+    const before = b && typeof b === 'object' ? b.before : undefined;
+    if (before !== null && !Number.isFinite(before)) return json({ error: 'before must be a time in ms, or null' }, 400);
+    if (!this.cfg) return json({ ok: false, reason: 'unknown' });
+    const row = await this.store.getTask(this.cfg.workspace, this.cfg.task_id);
+    if ((row && row.ended_at === null) || !this.st?.done) return json({ ok: false, reason: 'live' });
+    if (before !== null && row && !(row.ended_at < before)) return json({ ok: false, reason: 'young' });
+    await this.ctx.storage.deleteAll();
+    this.cfg = null;
+    this.st = null;
+    this.conv = null;
+    this.frame = null;
+    this.owed = [];
+    return json({ ok: true, purged: true });
+  }
+
+  // Internal GET /export, for the export of one PC (src/device-data.js): everything this object stores of the task
+  // that the database row does not hold. Nothing changes, and the time of the last read does not move.
+  doExport() {
+    return json({ instructions: this.cfg.instructions ?? null, steps: this.st?.steps ?? [], notes: this.st?.notes ?? [] });
   }
 
   // The last full screenshot, or 404 when there is none (the task has not taken one since this

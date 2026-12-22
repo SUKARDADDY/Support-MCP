@@ -298,11 +298,13 @@ at most 200 characters with no spaces; names at most 100 characters with no
 control characters. Role ids match `[a-z0-9-]{1,40}`. Permission keys are
 `members.manage`, `roles.manage`, `audit.view`, `devices.view`,
 `devices.manage`, `fields.manage`, `sessions.create`, `sessions.view`,
-`sessions.control`, `sessions.end`, `sessions.unattended`, `rules.manage`. Built-in roles:
+`sessions.control`, `sessions.end`, `sessions.unattended`, `rules.manage`, `data.manage`. Built-in roles:
 `admin` (every key, fixed), `technician` (`devices.view`, `devices.manage` and
 `sessions.create`, `sessions.view`, `sessions.control`, `sessions.end`),
 `viewer` (`audit.view`, `devices.view`, `sessions.view`). Only `admin` holds
-`sessions.unattended` and `rules.manage` by default, and open mode grants neither.
+`sessions.unattended`, `rules.manage` and `data.manage` by default, and open mode grants none of them.
+`data.manage` erases one PC's records ([Keeping and erasing records](#keeping-and-erasing-records)). Like
+`rules.manage` it is a key in code only, with no migration, and it needs a second factor.
 
 `sessions.unattended` means "connect to a PC without asking the person at it, and
 switch a PC to any time". It needs a second factor like `sessions.control` does.
@@ -329,7 +331,8 @@ edited `technician` or `viewer`, and a deleted one keeps a row with `deleted = 1
 | 409 | `workspace_limit` | `POST /api/v1/w` when the server already holds 500 workspaces besides `default` |
 | 409 | `first_member` | in `default`: the first member is not the caller as `admin`, or `DEPLOYMENT_ADMINS` is set and the caller is not in it; or any other team write while it has no members |
 | 409 | `stale` | a rules save or removal for a revision that is not the current one ([Rules](#team-api-routes)) |
-| 403 | `second_factor` | a rules save, a rules removal or an approval whose `code` is wrong, already used, or from an account with no authenticator; also a permission that needs the sign-in's factor |
+| 409 | `busy` | an erase of a PC that has a live session or a task that has not ended ([Keeping and erasing records](#keeping-and-erasing-records)) |
+| 403 | `second_factor` | a rules save, a rules removal, an erase or an approval whose `code` is wrong, already used, or from an account with no authenticator; also a permission that needs the sign-in's factor |
 | 429 | `locked` | too many wrong authenticator codes; the factor is locked for a while |
 | 409 | `member_exists`, `role_exists` | already there |
 | 409 | `last_admin` | removing or demoting the last admin |
@@ -467,7 +470,9 @@ commit together, and a permission lost between the read and the commit is a 403.
 | `GET .../devices?site=&status=&after=&limit=` | `devices.view` | | `{devices:[...], next}`; `status` is `pending` or `active` |
 | `GET .../devices/<id>` | `devices.view` | | `{device}` |
 | `PATCH .../devices/<id>` | `devices.manage`; a change of `access` from `ask` to `any` also needs `sessions.unattended` (403 `permission_denied` otherwise, checked again at commit). Sending `access: "any"` for a PC that is already `any` changes nothing and needs only `devices.manage`. A change of `site_id` on an **active** PC that changes its customer (another customer's site, or `null`; the same customer's other site does not) changes which customer override of the rules applies to it, so it is a change of rules: it also needs `rules.manage`, a person and a fresh authenticator `code` in the body ([Rules and approvals](#rules-and-approvals)) | `{site_id?, fields?, access?, owner_contact?, approve?:{confirm}, code?}`; `owner_contact` is at most 200 characters and an empty string clears it; `name`, `control`, `os`, `machine` or `app_version` is 400 `bad_request` | `{device}` |
-| `DELETE .../devices/<id>` | `devices.manage` | | `{removed:{id}}`; the PC's key ends with its row |
+| `DELETE .../devices/<id>` | `devices.manage` | | `{removed:{id}}`; the PC's key ends with its row. Its sessions, tasks and queue items stay until the cleanup or an erase |
+| `GET .../devices/<id>/export?cursor=` | `devices.view` and `sessions.view` | | `{device, customer, site, tasks, escalations, sessions, audit, next, keep_days}`, one page ([Keeping and erasing records](#keeping-and-erasing-records)) |
+| `POST .../devices/<id>/erase` | `data.manage`, a person, a fresh `code` | `{code}` | `{erased:{sessions, tasks, escalations}, more}`; 409 `busy` |
 | `GET .../fields` | `devices.view` | | `{fields:[{id,entity,label,position,created_at}]}` |
 | `POST .../fields` | `fields.manage` | `{entity, label}` | 201 `{field}`; `entity` is `customer`, `site` or `device` |
 | `PATCH`, `DELETE .../fields/<id>` | `fields.manage` | `PATCH`: `{label?, position?}` | `{field}`; `DELETE` also clears the field's values from every record |
@@ -513,7 +518,8 @@ Log kinds: `customer_added`, `customer_changed`, `customer_removed`, `site_added
 `pairing_code_created`, `pairing_code_revoked`, `device_paired`,
 `device_requested`, `device_approved`, `device_changed`, `device_removed`,
 `device_left`, `device_session_started`, `device_session_taken_over`,
-`device_session_ended` ([Saved-PC sessions](#saved-pc-sessions)),
+`device_session_ended` ([Saved-PC sessions](#saved-pc-sessions)), `device_data_erased`
+(the PC's id only, [Keeping and erasing records](#keeping-and-erasing-records)),
 `workspace_stopped` and `workspace_resumed`. A detail names ids and names, never a code, a key, an owner
 contact or a field value. The only unlogged writes are a PC's check-in details (at
 most every 5 minutes, or once a minute when a value changed) and purging expired
@@ -525,6 +531,60 @@ still holds `devices.manage` in the workspace (checked again at commit), so
 removing the person or their permission ends their live codes. Rotating
 `AUTH_SECRET` ends every live pairing code and waiting PC number (both are keyed
 hashes); a device key is a plain SHA-256 and is unaffected.
+
+### Keeping and erasing records
+
+Code: `src/purge.js` (the cleanup), `src/device-data.js` (export and erase), and `/purge` and `/export` on
+the `Session`, `AgentTask` and `Registry` objects. No table or column is added.
+
+**Keep time.** `KEEP_DAYS` in `wrangler.toml`: whole days, default 90, `0` keeps everything, and anything
+that is not a whole number counts as 90. Each deployment sets its own.
+
+**The cleanup** runs on its own Cron Trigger, `"47 * * * *"`. `scheduled` in `src/app.js` picks the job from
+`event.cron`: that one runs `purge`, and any other value, or none, runs the hourly run (`sweep`) as before.
+Nothing runs under `KEEP_DAYS = 0`. Its cutoff is now minus `KEEP_DAYS` days. One run makes at most 40
+subrequests and in practice 23: one query for up to 15 ended tasks oldest first, each task object's `/purge`,
+one `DELETE FROM agent_tasks` for the ones that went; one `DELETE FROM escalations WHERE closed_at < cutoff`;
+one query for the workspaces, then `/purge` on up to 4 Registries, taken in turn from a different place each
+hour, with `limit` 25. A task that still counts toward this month's spending cap is not picked until the
+month is over. An error skips to the next item.
+
+**Internal routes.** Each object judges itself.
+
+| Object and route | Body | Answer |
+|---|---|---|
+| `Session` `POST /purge` | `{before: <ms> \| null, device_id?, workspace?}` | `{ok:true, purged:true}`, or `{ok:false, reason}` with `live`, `young`, `other_device` or `unknown`. It acts only when `state` is `ended`, `cleanup_pending` is not true, and `before` is null (an erase) or `ended_at < before`. With `device_id` its stored PC id must match. A session past its deadline is ended first. It runs `deleteAll()` (every key, every table and the alarm), creates the empty `log` table again and writes the tombstone `{state:"ended", purged_at, workspace}`. On `live` or `young` it pushes its state to the Registry, which gives its row a fresh `updated_at`; `young` also carries `ended_at`, which the Registry then stores as the row's `updated_at`, so the row is due when the keep time is over |
+| `Session` `POST /export` | `{device_id, after, workspace?}` | `{ok:true, session:{sid, label, state, created_at, ended_at, ended_reason, machine, user, people, log:[{ts, kind, detail}]}, next}`: up to 500 log rows after row number `after`, `next` the row to go on from or null. `{ok:false, reason}` with `other_device`, `purged` or `unknown` |
+| `AgentTask` `POST /purge` | `{before: <ms> \| null}` | the same answers without `other_device`. It reads its own row: `live` while the row has not ended or its own cleanup is not done, `young` when the row ended at or after `before`. It runs `deleteAll()` and keeps no tombstone: a task id is never used again, and a purged task answers 404 |
+| `AgentTask` `GET /export` | | `{instructions, steps, notes}` |
+| `Registry` `POST /purge` | `{before, limit}` or `{device_id, limit}`, `workspace?` | `{purged, left, kept, waiting}`. With `before` it picks the rows whose `updated_at < before`, whatever their state, oldest first. With `device_id` it picks the rows whose label ends with `(<device_id>)`. It calls each row's Session `/purge` and deletes the row on `purged` or `unknown`. `left` says more rows matched than `limit` (at most 25); `kept` counts the rows a Session refused; `waiting` counts the rows that stay though they are not another PC's: the Session could not be asked, or is live or young |
+| `Registry` `GET /list?device=<id>&after=&limit=` | | `{sessions, next}`: the rows whose label names the PC, oldest first, at most 100 a page |
+
+A tombstone answers `{ok:true, purged:true}` to every later `/purge`, whatever the body, so a list row that
+outlived its session is cleared on the next run. `/create` on a tombstone answers 409, and `/status`,
+`/watch`, `/agent`, `/command` and `/end` read it as an ended session with no log rows.
+
+**Export.** `GET .../devices/<id>/export?cursor=<opaque>` needs `devices.view` and `sessions.view`, and works
+for a removed PC's id (`device`, `customer` and `site` are then null). Each page makes at most 20 calls to
+session and task objects: the queue items first (`escalations`, 1,000 a page), then the tasks (each task: the
+public task shape plus `instructions`, `steps` and `notes`), then the session list and the sessions, then the
+team log rows whose detail names the PC (500 a page). When a task, the session list or a session cannot be read
+the page is 503 `unavailable`, and the same cursor can be asked again: a page never leaves a record out. A task
+whose object is gone has `instructions` null and no steps or notes. A session is kept only when its own `/export` confirms the
+PC id, so a one-off session with a label that names the PC is left out. A session whose log does not fit one
+answer appears again on the next page with the rows that follow. `audit` is `null` unless the caller holds
+`audit.view`. `next` is null on the last page; a cursor the relay did not make is 400 `bad_request`.
+`keep_days` is the deployment's `KEEP_DAYS`.
+
+**Erase.** `POST .../devices/<id>/erase` with `{code}` needs `data.manage`, a person (a service identity is
+403 `forbidden`) and a fresh authenticator code, checked as for a save of rules (400 `bad_request` with no
+code, 403 `second_factor`, 429 `locked`, 503 `unavailable`). A PC whose pointer holds a live session, or
+with a task whose `ended_at` is null, is 409 `busy`, checked before the code is spent. One call purges up to
+25 task objects, then in one guarded change with the log row `device_data_erased` (the PC's id only) deletes
+the PC's notifications and queue items, deletes those tasks' rows, and keeps the rows that count toward this
+month's spending cap with `title` empty and `summary`, `end_reason`, `device_id` and `sid` null; then it asks
+the Registry to purge up to 25 of the PC's sessions. `more` is true when tasks or sessions are left, when one
+of them or the session list could not be reached, or when one is live again; send the call again. Neither route is in the technician app's reach, and neither is an MCP tool.
 
 ### Stop and resume
 
@@ -1159,7 +1219,7 @@ are never remembered.
 | Route | What |
 |---|---|
 | `POST /app/w/<slug>/mcp` | the MCP handler of `/mcp`, with the same tools, role, second-factor, mode and stop checks for an OAuth caller (`?ui=` works as there) |
-| `/app/w/<slug>/api[/...]` | the team API router, as `/api/v1/w/<slug>[/...]`, limited to what the app uses: the root (who you are), `customers`, `sites`, `devices`, `fields` (`GET` of the list only), `pairing`, `rules[/<customer id>]` ([Rules and approvals](#team-api-routes)), `sessions/<sid>/approvals[/<approval id>]` (below) and `agent/tasks[/...]`. Members, roles, `audit`, `stop`, `agent` settings and `agent/models` answer 404 `not_found`, as does anything else |
+| `/app/w/<slug>/api[/...]` | the team API router, as `/api/v1/w/<slug>[/...]`, limited to what the app uses: the root (who you are), `customers`, `sites`, `devices` and `devices/<id>` (never a longer path, so never `export` or `erase`), `fields` (`GET` of the list only), `pairing`, `rules[/<customer id>]` ([Rules and approvals](#team-api-routes)), `sessions/<sid>/approvals[/<approval id>]` (below) and `agent/tasks[/...]`. Members, roles, `audit`, `stop`, `agent` settings and `agent/models` answer 404 `not_found`, as does anything else |
 | `GET /app/w/<slug>/api/sessions/<sid>/approvals`, `POST .../approvals/<approval id>` | the action waiting for approval on a saved PC's session, and the answer to it: `{approve, code?}`. Needs a person holding `sessions.unattended` with its second factor, and a fresh authenticator code to approve. 404 on the Access routes ([Approvals](#approvals)) |
 | `GET /app/w/<slug>/teams` | `{"teams":[{"slug","name"}]}`: the caller's memberships, `default` included when they are a member |
 | `GET /app/w/<slug>/notifications?after=<id>&wait_s=0..25` | `{"items":[{"id","event","at","title","body","device_id","task_id","session_id"}],"next":<id>}`, the caller's own, oldest first, at most 50 after `after`. With `wait_s` and no item, the relay looks again every 2 seconds until there is one or the wait ends, then answers `{"items":[],"next":<after>}` |
@@ -2866,6 +2926,10 @@ never update themselves.
   log holds field names, never values.
 - A screenshot, typed text and a secret are never stored by the relay: not in
   the audit log, the Session storage, the registry or the Worker log.
+- A session, task or queue item is deleted only after it ended, `KEEP_DAYS` later or by an erase, never
+  while live. A purged session keeps its tombstone, so its name is never made again. No row of the team
+  log is ever deleted or changed. An erase needs `data.manage`, a person and a fresh code, and never lowers
+  the month's counted AI spend. Export and erase are team API routes only, never the app's or an MCP tool.
 - `ended` is terminal; no path reopens a session or extends `expires_at`.
 - Every `tools/call` checks the caller's role before it reaches a session; team
   management is never an MCP tool, and neither is stopping or resuming a

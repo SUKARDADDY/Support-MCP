@@ -203,7 +203,7 @@ in a session on a saved PC. A one-off link refuses them with `not_saved_pc`.
   takes `{session_id, program_id, timeout_s?}`. `timeout_s` is 10 to 600, default 300. Both
   return `{ok, exit_code}`, with a `detail` note when the installer wrote an error or left
   processes that were stopped, and run as SYSTEM, so the PC must be set to full control.
-  On a saved Mac, `install_program` takes a `.pkg`, `.dmg` or `.zip` that Gatekeeper accepts,
+  On a saved Mac, `install_program` takes a `.pkg`, `.mpkg`, `.dmg` or `.zip` that Gatekeeper accepts,
   and `uninstall_program` keeps a removed app for 7 days. A Mac refuses `restart_pc` while
   FileVault is on.
 - `close_program` takes `{session_id, name | pid, force?}` and returns `{ok, closed}`, with

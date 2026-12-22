@@ -168,7 +168,7 @@ the same way. `put_file` and `get_file` are checked against the protected folder
 a Windows tool such as `shutdown.exe` or `msiexec.exe`, never what looks like an uninstaller such as
 `unins000.exe`) and refuses arguments that restart or uninstall. For a vendor's `.exe` these checks
 are a guardrail, not a boundary: what it does with its own other arguments is its own.
-On a Mac, `install_program` takes a `.pkg`, `.dmg` or `.zip` that Gatekeeper accepts, and
+On a Mac, `install_program` takes a `.pkg`, `.mpkg`, `.dmg` or `.zip` that Gatekeeper accepts, and
 `uninstall_program` keeps a removed app for 7 days.
 
 **The PC enforces them too.** Every check-in answer carries the rules in force for that
@@ -316,6 +316,13 @@ to try again in a few minutes.
 If the relay cannot be reached, everything is still removed from the PC. The
 final window then says the support team will still see the PC in their list until
 they remove it, and the team must remove it with `DELETE .../devices/<id>`.
+
+Removing a PC deletes its row and its key, not its records. Its session logs, built-in
+agent tasks and queue items are deleted `KEEP_DAYS` after they ended (90 days unless the
+relay's operator set another value). An admin can export them with
+`GET .../devices/<id>/export`, or erase them at once with `POST .../devices/<id>/erase`
+and a fresh authenticator code, also after the PC was removed. The team log keeps its
+rows. See [What the relay keeps, and for how long](security-model.md#what-the-relay-keeps-and-for-how-long).
 
 A saved PC and a one-off support session are separate. A one-off session uses
 its own service, folder and pipe, and removes itself when it ends. Uninstalling a
