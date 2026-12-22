@@ -9,7 +9,7 @@ The Mac app has its own version line, apart from the relay's. Its entries are he
 "Mac" and its releases are tagged `mac-v<version>`. Every other entry is the relay's
 version, which the Windows app and the technician app share, tagged `v<version>`.
 
-## [1.1.0] - Unreleased
+## [1.1.0] - 2026-12-22
 
 Privacy: the relay deletes what it holds about a session, an AI task or a closed queue item `KEEP_DAYS` after it ended,
 a team can export or erase one PC's records, a PC's owner gets an email after a session that connected without asking,
@@ -64,6 +64,9 @@ not changed: `[Mac 1.1.0]` below is a different release.
 - The technician app's token gets 404 on any devices path deeper than `devices/<id>`, so it cannot reach export or erase.
 - A team's save of rules from the technician app leaves out an empty hidden list and kept pictures that are off, so a relay
   before 1.1.0 still takes it.
+- Going back to 1.0.0 loses rules. A relay before 1.1.0 cannot read a rules document that 1.1.0 saved, because of the new
+  fields, and uses the defaults instead, so protected programs, protected folders and business hours stop applying.
+  Before you roll back, write down the team's rules and each customer's, and save them again on the older relay.
 - The relay no longer promises that it never stores a screenshot. It stores no screenshot unless a team switches on kept
   pictures for its saved PCs, and the docs say so in each place that spoke of it.
 
