@@ -1,7 +1,10 @@
 name: test
 
+# A branch with a pull request is checked by the pull request, not by its push too. Tags keep their run: a release needs it.
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   workflow_dispatch:
 
