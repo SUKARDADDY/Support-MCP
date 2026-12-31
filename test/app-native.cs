@@ -1669,10 +1669,34 @@ public static class AppTests {
         Scope.Current = real; string own = System.Reflection.Assembly.GetExecutingAssembly().Location;
         var gone = new ScreenHost(own, "SupportMcpUserTest-" + Guid.NewGuid().ToString("N").Substring(0, 8), own, "00000000", 0, true, true, (uint)session, me, delegate { return IntPtr.Zero; });
         try {
-            var shot = gone.ScreenOp(Wire.Map("type", "screen", "action", Wire.Map("name", "screenshot")), new ManualResetEvent(false));
-            Assert(!Wire.Flag(shot, "ok") && Wire.Text(shot, "error") == ScreenHost.NotActive, "the screen is refused while the person is away: " + Wire.Text(shot, "error"));
             string profile, refused = ""; try { gone.UserToken(out profile); } catch (ArgumentException e) { refused = e.Message; }
-            Assert(refused == ScreenHost.NotActive && gone.UserName == Environment.UserName, "and so are commands and files, and the session keeps the person's name: " + refused);
+            Assert(gone.Away() == ScreenHost.NotActive && refused == ScreenHost.NotActive && gone.UserName == Environment.UserName, "the person is away, and the session keeps their name: " + refused);
+            // Every kind of work is refused then, a forced close too, and goes on when they are back.
+            using (var relay = new FakeRelay()) {
+                long now = Client.UnixNow() / 1000; var full = new FakeRuled { IsLimited = true, Who = me, SessionId = (uint)session }; relay.Agent.Full = full; relay.Agent.Away = gone.Away;
+                Give(full, "a1", RulesMap("allow", "allow", "allow", "allow", "allow", NoNames, NoNames), now, now + 691200);
+                relay.Lifetime = 300000; relay.Start();
+                string note = Path.Combine(dir, "away.txt"), program; File.WriteAllText(note, "x");
+                using (var p = StartSleeper(dir, out program)) {
+                    try {
+                        foreach (var work in new Dictionary<string, object>[] {
+                            Wire.Map("type", "run", "command", "whoami", "timeout_s", 30), Wire.Map("type", "get_file", "path", note, "length", 10), Wire.Map("type", "put_file", "path", note, "data_b64", "eQ=="),
+                            Wire.Map("type", "screen", "action", Wire.Map("name", "screenshot")), Wire.Map("type", "programs", "action", "list"),
+                            Wire.Map("type", "programs", "action", "close", "name", program), Wire.Map("type", "programs", "action", "close", "pid", p.Id, "force", true) }) {
+                            work["rules_tag"] = "a1"; var r = relay.Call(work);
+                            Assert(!Wire.Flag(r, "ok") && Wire.Text(r, "error") == ScreenHost.NotActive, "refused while the person is away: " + Wire.Text(work, "type") + " " + Wire.Text(work, "action") + ": " + Wire.Text(r, "error"));
+                        }
+                        Assert(!p.HasExited && full.ClosedPids.Count == 0 && File.ReadAllText(note) == "x", "the program runs on, no window was asked to close, and the file is as it was");
+                        relay.Agent.Away = delegate { return null; };
+                        var back = relay.Call(Wire.Map("type", "programs", "action", "list", "rules_tag", "a1"));
+                        Assert(Wire.Flag(back, "ok"), "it works again when they are back: " + Wire.Text(back, "error"));
+                        if (session != 0) { // a program in session 0 is never closed
+                            back = relay.Call(Wire.Map("type", "programs", "action", "close", "pid", p.Id, "force", true, "rules_tag", "a1"));
+                            Assert(Wire.Flag(back, "ok") && p.WaitForExit(5000), "a close too: " + Wire.Text(back, "error"));
+                        }
+                    } finally { if (!p.HasExited) p.Kill(); }
+                }
+            }
         } finally { gone.Helper.Close(); Scope.Current = null; }
         Console.WriteLine("PASS an install for one account: names and access lists of this user only, no elevated token, the policy, the protected key, the growing wait, squatters, and the machine-wide scope unchanged");
     }

@@ -670,8 +670,8 @@ apply to only one client say which.
     useless on another PC or to another account.
   - *How it runs.* `support.exe --user-agent` does the service's work as the user, in the user's own Windows
     session, and only while that session is active. After a switch to another user or a
-    Remote Desktop disconnect it declines new sessions, and a live one refuses commands, files and the screen until the person is
-    back, because they cannot see the corner window meanwhile. One runs per user. The tray starts it at sign-in and
+    Remote Desktop disconnect it declines new sessions, and a live one refuses all work (commands, files, the screen and programs) until the person is
+    back, because they cannot see the corner window meanwhile. What already runs at that moment is not cut off. One runs per user. The tray starts it at sign-in and
     again after it ends, after 2 seconds and then a wait that doubles up to 5 minutes. A sign-out or a
     restart ends it. A session the person allowed is joined again after the next sign-in without a new question,
     as the service does after a restart.

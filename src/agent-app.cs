@@ -1335,6 +1335,8 @@ namespace SupportMcp {
         // Full control (the service) when set. In normal mode CanElevate adds the "full" cap, and RequestFull runs
         // request_full_control; it returns null when the service took over, and then this client sends nothing more.
         public IFullControl Full;
+        // Why nothing at all may run right now, or null: a user install while the person is away (ScreenHost.Away).
+        public Func<string> Away;
         public bool CanElevate;
         public Func<Dictionary<string, object>> RequestFull;
         public string WorkRoot; // where the temporary command folder goes; the user's Temp folder when null
@@ -1481,6 +1483,9 @@ namespace SupportMcp {
                 var ruled = Full as IRuled;
                 string refusal = Rules.Check(ruled, Full != null && Full.Limited, frame, stop);
                 if (refusal != null) return Wire.Map("ok", false, "error", refusal);
+                // The one gate for every kind of work: commands, files, the screen and programs.
+                string away = Away == null ? null : Away();
+                if (away != null) return Wire.Map("ok", false, "error", away);
                 if (type == "power") return PowerAction.Start(frame, ServerOffsetMs);
                 if (type == "programs") return Programs.Run(frame, ruled, Full.Limited, work, stop);
                 if (type == "screen" || type == "control") {
@@ -4326,7 +4331,8 @@ namespace SupportMcp {
         public const string NoUser = "the person this session was started for is no longer signed in here";
         // A user install, while its Windows session is not the active one.
         public const string NotActive = "the person this session was started for switched users or disconnected; try again when they are back";
-        static string Away { get { return Scope.Current.IsUser ? NotActive : NoUser; } }
+        // Client.Away for a user install: NotActive while it has no token for its user (UserScope.UserToken), else null.
+        public string Away() { IntPtr here = UserIn(Session()); if (here == IntPtr.Zero) return NotActive; Native.CloseHandle(here); return null; }
         readonly string windowExe, windowId; readonly long windowDelayMs; readonly bool limited, pinned; readonly uint session;
         readonly SecurityIdentifier user; readonly Func<uint, IntPtr> queryUser;
         public readonly HelperHost Helper;
@@ -4391,8 +4397,6 @@ namespace SupportMcp {
                 if (Wire.Text(frame, "type") == "control") return Wire.Map("ok", false, "error", "this PC is set to limited support; only the person at the PC can choose full control, in the setup");
                 string n = a == null ? "" : Wire.Text(a, "name");
                 if (n == "block_input" || n == "send_sas") return Wire.Map("ok", false, "error", Screen.NoFull);
-                // The helper lives on while the person is away, so a user install looks first, as UserToken does for commands and files.
-                if (Scope.Current.IsUser) { IntPtr here = UserIn(Session()); if (here == IntPtr.Zero) return Wire.Map("ok", false, "error", NotActive); Native.CloseHandle(here); }
             } else if (Wire.Text(frame, "type") == "control") return Wire.Map("ok", true, "control", "full", "text", "full control is already on");
             // The own-window guard covers the corner window this service started and the app that installed it, nothing else.
             var pids = new List<int>(); if (windowPid != 0) pids.Add(windowPid); if (AppPid != 0) pids.Add(AppPid);
@@ -4423,7 +4427,7 @@ namespace SupportMcp {
         // user's own token as Windows gave it (filtered for an administrator), never the elevated one.
         public IntPtr UserToken(out string profile) {
             uint s = Session(); IntPtr token = UserIn(s);
-            if (limited) { if (token == IntPtr.Zero) throw new ArgumentException(Away); profile = Native.Profile(token); return token; }
+            if (limited) { if (token == IntPtr.Zero) throw new ArgumentException(Scope.Current.IsUser ? NotActive : NoUser); profile = Native.Profile(token); return token; }
             bool signedIn = token != IntPtr.Zero;
             if (TokenChoice.Pick(false, signedIn, 0) == RunAs.Nobody) throw new ArgumentException(TokenChoice.NobodySignedIn);
             if (TokenChoice.Pick(false, true, Native.ElevationType(token)) == RunAs.ElevatedUser) {
@@ -5556,8 +5560,8 @@ namespace SupportMcp {
             uint mine = (uint)Process.GetCurrentProcess().SessionId;
             return new DeviceService.TargetChoice { Kind = Native.ActiveSessions().Contains(mine) ? DeviceService.Target.Console : DeviceService.Target.Nobody, Session = mine };
         }
-        // Every question, command, file and screen operation of a session takes its token here, so all of them stop while the
-        // person has switched users or disconnected Remote Desktop, and go on when they are back. A locked session stays active.
+        // No token while the person has switched users or disconnected Remote Desktop: no question is asked, no session starts,
+        // and a live one refuses all work (Client.Away) until they are back. A locked session stays active.
         public override IntPtr UserToken(uint session) { return Here(Target(), session) ? Native.OwnToken() : IntPtr.Zero; }
         internal static bool Here(DeviceService.TargetChoice t, uint session) { return t.Kind != DeviceService.Target.Nobody && t.Session == session; }
 
@@ -7249,6 +7253,7 @@ namespace SupportMcp {
                 c.LinkChanged += delegate(bool up) { linkUp = up; };
                 c.BusyChanged += delegate(int n) { Thread.VolatileWrite(ref busy, n); };
                 h.Client = delegate { return c; };
+                if (Scope.Current.IsUser) c.Away = h.Away;
                 h.Helper.Changed += delegate { c.Nudge(); }; // an escape or a desktop switch reaches the relay at once
                 host = h; client = c;
                 Interlocked.Exchange(ref since, global::SupportMcp.Client.UnixNow()); Hosting = true;

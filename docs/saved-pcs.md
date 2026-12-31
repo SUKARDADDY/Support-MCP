@@ -348,7 +348,7 @@ What is different from an install for the whole PC:
   the lock screen or answers that the screen cannot be reached. When that person
   switches to another Windows user or disconnects Remote Desktop, nothing works
   until they are back: a new connection is declined, and a live session refuses
-  commands, files and the screen.
+  commands, files, the screen, and listing or closing programs.
 - **It is always limited support.** Everything runs as that person, with their
   normal rights. It can never become full control, so the tools that need full
   control (restart, shutdown, install, uninstall, `block_input`, `send_sas`) are refused.
