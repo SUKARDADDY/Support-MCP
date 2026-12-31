@@ -4291,7 +4291,7 @@ namespace SupportMcp {
         }
         // True when the session is over. Values of the wrong type count as false or zero.
         bool Apply(Dictionary<string, object> s) {
-            object v; string a = Wire.Text(s, "access"); if (a == "ask" || a == "any") access = a; // a saved PC's session only; kept once seen, so the last words can use it
+            object v; string a = Wire.Text(s, "access"); if (a == "ask" || a == "any" || a == DeviceState.Forbidden) access = a; // a saved PC's session only; kept once seen, so the last words can use it
             if (Wire.Flag(s, "ended")) return true;
             long now = Client.UnixNow(), at = s.TryGetValue("expires_at", out v) && (v is int || v is long) ? Convert.ToInt64(v) : 0;
             Interlocked.Exchange(ref expires, at > now && at - now <= FullState.DayMs + 60000 ? at : 0);
@@ -5104,6 +5104,7 @@ namespace SupportMcp {
             string head = "Session ended after " + clock + ". ";
             if (access == "any") return head + "Your support team can connect again later.";
             if (access == "ask") return head + "Your support team will ask you before connecting again.";
+            if (access == DeviceState.Forbidden) return head + DeviceSetup.ForbiddenText; // a user install only
             return head + "Support can no longer reach this PC.";
         }
         void ShowEnded() {
@@ -5803,10 +5804,12 @@ namespace SupportMcp {
         }
         public const int BlockedByPolicy = 1260; // ERROR_ACCESS_DISABLED_BY_POLICY
         public const string ForbiddenText = "Your organization does not allow this on this PC.";
-        // The way on from the two dead ends of an install that needs an administrator.
+        // The way on from the two dead ends of an install that needs an administrator, unless it would be refused here too.
         public const string OnlyMeHint = " Or go back and choose \"" + OnlyMeTitle + "\", which needs no administrator.";
-        public const string DeclinedText = "Windows didn't get permission, so nothing was installed. Click Try again to ask once more." + OnlyMeHint;
+        public const string DeclinedText = "Windows didn't get permission, so nothing was installed. Click Try again to ask once more.";
         public const string UnavailableText = "This Windows account can't install programs. Ask an administrator of this PC to run the setup.";
+        public static string WayOn(string deadEnd) { return WayOn(deadEnd, UserScope.Refusal(true)); }
+        internal static string WayOn(string deadEnd, int refusal) { return refusal == 0 ? deadEnd + OnlyMeHint : deadEnd; }
         // Six digits as the owner reads them: "482 913".
         public static string ShowConfirm(string digits) {
             return digits != null && System.Text.RegularExpressions.Regex.IsMatch(digits, @"^[0-9]{6}\z") ? digits.Substring(0, 3) + " " + digits.Substring(3) : null;
@@ -5905,7 +5908,7 @@ namespace SupportMcp {
         TextBox codeBox, nameBox;
         CheckBox noCode;
         RadioButton askRadio, anyRadio, fullRadio, limitedRadio, onlyMeRadio;
-        FrameworkElement askInstall, onlyMeInstall;
+        FrameworkElement askInstall, onlyMeInstall, onlyMeBusy;
         DeviceSetup.Screen? focusedFor;
         readonly TextBlock terminalHead, terminalBody;
 
@@ -6027,7 +6030,8 @@ namespace SupportMcp {
 
             // Install.
             askInstall = Para("Windows will ask for permission to install Support. Click Install, then Yes when Windows asks.");
-            onlyMeInstall = Para("Support is installed for your Windows account only. Windows does not ask for permission. Click Install.");
+            onlyMeInstall = Para("Support will be installed for your Windows account only. Windows does not ask for permission. Click Install.");
+            onlyMeBusy = Para("This takes a moment.");
             panels[DeviceSetup.Screen.Install] = askInstall;
 
             // The terminal screens share one message panel.
@@ -6154,7 +6158,7 @@ namespace SupportMcp {
             bool terminal = screen >= DeviceSetup.Screen.Done;
             int step = DeviceSetup.StepOf(screen);
             stepLine.Text = step > 0 ? "Step " + step + " of 5" : "";
-            if (screen == DeviceSetup.Screen.Install) panels[screen] = OnlyMe() ? onlyMeInstall : askInstall;
+            if (screen == DeviceSetup.Screen.Install) panels[screen] = !OnlyMe() ? askInstall : installing ? onlyMeBusy : onlyMeInstall;
             bodyHost.Child = panels.ContainsKey(screen) ? panels[screen] : null;
 
             if (screen == DeviceSetup.Screen.Intro) heading.Text = "Set up Support on this PC";
@@ -6178,10 +6182,10 @@ namespace SupportMcp {
                     terminalBody.Text = "Open Support to see its state, or remove it from " + DeviceSetup.AppsPlace + ".";
                 } else {
                     terminalHead.Text = "Can't install on this account";
-                    terminalBody.Text = DeviceSetup.UnavailableText + DeviceSetup.OnlyMeHint;
+                    terminalBody.Text = DeviceSetup.WayOn(DeviceSetup.UnavailableText);
                 }
             } else if (screen == DeviceSetup.Screen.Install && declined) {
-                error.Text = DeviceSetup.DeclinedText; error.Visibility = Visibility.Visible;
+                error.Text = DeviceSetup.WayOn(DeviceSetup.DeclinedText); error.Visibility = Visibility.Visible;
             }
 
             back.Visibility = (!terminal && !installing && screen > DeviceSetup.Screen.Intro) || screen == DeviceSetup.Screen.Unavailable ? Visibility.Visible : Visibility.Collapsed;
@@ -7107,8 +7111,8 @@ namespace SupportMcp {
         // What the corner window reads (ServiceLink): the live session, or "ended" between sessions.
         Dictionary<string, object> CornerStatus() {
             Session c; lock (gate) c = current;
-            string access; lock (gate) access = this.access;
-            return c != null && c.Hosting ? c.WindowStatus() : Wire.Map("ended", true, "access", access == "any" ? "any" : "ask");
+            string access; lock (gate) access = forbidden ? DeviceState.Forbidden : this.access == "any" ? "any" : "ask";
+            return c != null && c.Hosting ? c.WindowStatus() : Wire.Map("ended", true, "access", access);
         }
         // Live: the console session when someone is signed in there, else the active Remote Desktop sessions with a user.
         internal static TargetChoice LiveTarget() {
@@ -7984,6 +7988,7 @@ namespace SupportMcp {
             Title = "Support"; ShowInTaskbar = false; Topmost = true;
             Width = CardWidth + 2 * Pad; SizeToContent = SizeToContent.Height; WindowStartupLocation = WindowStartupLocation.Manual;
             Foreground = p.Ink;
+            SizeChanged += delegate { if (IsVisible) ToCorner(); }; // a line more must not push the last ones off the screen
             Grid inner; var card = Ui.Card(p, CardWidth, out inner);
             var root = new Grid { Margin = new Thickness(Pad) }; root.Children.Add(card); Content = root;
             var stack = new StackPanel(); inner.Children.Add(stack);
@@ -8071,8 +8076,8 @@ namespace SupportMcp {
         public void Checking(bool on) { checkNow.Content = TrayText.CheckLabel(on); checkNow.IsEnabled = !on; }
         public void Note(string text) { note.Text = text ?? ""; note.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible; }
         // Bottom right of the work area, by the clock.
-        public void Place() {
-            UpdateLayout();
+        public void Place() { UpdateLayout(); ToCorner(); }
+        void ToCorner() {
             Rect area = SystemParameters.WorkArea;
             Left = area.Right - Width + Pad - 8; Top = area.Bottom - ActualHeight + Pad - 8;
         }

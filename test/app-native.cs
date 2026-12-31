@@ -527,7 +527,11 @@ public static class AppTests {
         Assert(DeviceSetup.OnlyMeTitle == "Limited support, only for me" && DeviceSetup.OnlyMeDetail == "No administrator needed. Works only while you are signed in to Windows.", "its words");
         Assert(DeviceSetup.FullDetail.EndsWith("Windows asks for an administrator.", StringComparison.Ordinal) && DeviceSetup.LimitedDetail.EndsWith("Windows asks for an administrator.", StringComparison.Ordinal), "the first two say that Windows asks for an administrator");
         ThrowsData(delegate { DeviceSetup.DecodeAnswers(DeviceSetup.EncodeAnswers("PC", "ask", DeviceSetup.OnlyMe, "ABCDE-FGH23")); }, "the third choice never reaches the elevated step");
-        Assert(DeviceSetup.DeclinedText.EndsWith(DeviceSetup.OnlyMeHint, StringComparison.Ordinal) && DeviceSetup.OnlyMeHint.Contains(DeviceSetup.OnlyMeTitle) && DeviceSetup.OnlyMeHint.Contains("go back"), "a declined permission points at it");
+        Assert(DeviceSetup.OnlyMeHint.Contains(DeviceSetup.OnlyMeTitle) && DeviceSetup.OnlyMeHint.Contains("go back"), "the way on names it");
+        foreach (string end in new string[] { DeviceSetup.DeclinedText, DeviceSetup.UnavailableText }) {
+            Assert(DeviceSetup.WayOn(end, 0) == end + DeviceSetup.OnlyMeHint, "both dead ends point at it");
+            foreach (int no in new int[] { DeviceSetup.Forbidden, DeviceSetup.RunsElevated, DeviceSetup.OtherAccount }) Assert(DeviceSetup.WayOn(end, no) == end, "but not where it would be refused: " + no);
+        }
         Assert(DeviceSetup.OnlyMeText("ask").Contains("asks you here") && DeviceSetup.OnlyMeText("any").Contains("can connect any time.") && !DeviceSetup.OnlyMeText("any").Contains("nobody"), "the last screen's mode text for one account");
         foreach (string a in new string[] { "ask", "any" }) Assert(DeviceSetup.OnlyMeText(a).EndsWith("Support works only while you are signed in to Windows.", StringComparison.Ordinal), "and it says when it works");
         foreach (int no in new int[] { DeviceSetup.RunsElevated, DeviceSetup.OtherAccount, DeviceSetup.Forbidden, DeviceSetup.NotStarted })
@@ -3193,6 +3197,7 @@ public static class AppTests {
         Assert(SupportWindow.EndedText("00:12:30", "") == "Session ended after 00:12:30. Support can no longer reach this PC.", "a one-off link cannot be used again");
         Assert(SupportWindow.EndedText("00:12:30", "any") == "Session ended after 00:12:30. Your support team can connect again later.", "an any-time PC can be reached again");
         Assert(SupportWindow.EndedText("00:12:30", "ask") == "Session ended after 00:12:30. Your support team will ask you before connecting again.", "an ask-first PC says it will be asked");
+        Assert(SupportWindow.EndedText("00:12:30", DeviceState.Forbidden) == "Session ended after 00:12:30. Your organization does not allow this on this PC.", "a session the policy ended says so, and promises no other");
         Assert(SupportWindow.EndedText("00:12:30", "ask").IndexOf("no longer reach", StringComparison.Ordinal) < 0 && SupportWindow.EndedText("00:12:30", "any").IndexOf("no longer reach", StringComparison.Ordinal) < 0, "a saved PC never says support can no longer reach it");
         Assert(TrayText.SessionLine("tech@example.com") == "Connected: tech@example.com" && TrayText.EndSession == "End session", "who is connected, and End session");
         foreach (bool on in new bool[] { false, true })

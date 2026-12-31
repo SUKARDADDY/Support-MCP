@@ -731,7 +731,7 @@ last must be unchanged from before you installed:
 
 For an install for one account, sign in as a standard user and choose "Limited support, only for me". Check that no UAC prompt
 shows, that `os` in `GET .../devices` ends with "(this user only)", and that a session works in both access modes (`run`, files,
-a screenshot, a click and typing). Lock the PC: `run` must still work and a screenshot must say that the screen cannot be reached. Restart
+a screenshot, a click and typing). Lock the PC: `run` must still work, and a screenshot must show the lock screen or say that the screen cannot be reached, never the desktop. Restart
 the PC and sign in: the PC comes back. End `support.exe --user-agent` in Task Manager: the tray starts it again. As an administrator set
 `reg add HKLM\SOFTWARE\Policies\SupportMCP /v DisableUserInstall /t REG_DWORD /d 1 /reg:64`: the tray says that the organization does
 not allow it, and the wizard refuses the third choice. After the uninstall, nothing may be left of

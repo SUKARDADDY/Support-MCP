@@ -344,7 +344,8 @@ What is different from an install for the whole PC:
 
 - **It works only while that person is signed in to Windows.** After a restart or a
   sign-out the PC is offline until they sign in again. While the PC is
-  locked, commands and files work, and the screen tools answer that the screen cannot be reached.
+  locked, commands and files work. The screen can't be used: a screenshot shows
+  the lock screen or answers that the screen cannot be reached.
 - **It is always limited support.** Everything runs as that person, with their
   normal rights. It can never become full control, so the tools that need full
   control (restart, shutdown, install, uninstall, `block_input`, `send_sas`) are refused.
