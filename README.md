@@ -94,6 +94,7 @@ AI agent does the diagnosis and the fix while a person watches.
 **For your team**
 - One technician looks after many customers at once. Each PC gets its own agent, and the technician steps in only to approve what the rules hold.
 - Saved PCs: install the app once, then connect with one tool call. Each PC asks its person first, or lets the team in at any time.
+- No administrator? A person can install Support for their own Windows account only. It is limited support and works while they are signed in.
 - Roles are checked on every tool call. One technician drives at a time, and can invite a colleague, hand over control or send a session to a shared queue.
 - Team rules and approvals for what anyone, person or agent, may do to a saved PC.
 - Saved PCs update themselves, only to releases signed with the project's offline key. One switch stops a workspace or the whole relay.

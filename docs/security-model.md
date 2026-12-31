@@ -473,7 +473,9 @@ apply to only one client say which.
     customer and site names there even without `devices.view`.
 - **A saved PC installs a permanent service.** This is the one place the app
   stays on a PC after a session. A one-off support link is unchanged, and
-  nothing here touches it. These rules hold:
+  nothing here touches it. The install for one Windows account, without a
+  service, has its own rules below ("A saved PC for one Windows account").
+  These rules hold for the install for the whole PC:
   - *What the install puts on the PC, and where.* The owner runs the setup, and
     one Windows permission prompt elevates it. It creates
     `%ProgramFiles%\SupportMCP` (the path comes from the registry, as for full
@@ -642,6 +644,54 @@ apply to only one client say which.
     minutes." If the relay cannot be
     reached, the PC is still removed locally, the key stays valid on the relay,
     and the team must remove the PC from their list to end it.
+- **A saved PC for one Windows account.** The setup's third choice, "Limited support,
+  only for me", installs Support for the signed-in account without an administrator.
+  It is an honest, visible option for a person who has no administrator, and never a way around an
+  organization's controls. These rules hold:
+  - *What it does not protect.* **Any program that runs as that user can read the PC's
+    key, change the app's files or stop it.** The folder belongs to the user, and DPAPI
+    opens the key for every program of that account. So the PC-side checks (the
+    rules, the hidden programs, asking first, the policy value) are only as strong as
+    the account. The relay's checks are not affected. A key taken this way reaches only this PC's own record and
+    session, as every PC's key does. For a PC that must hold the
+    rules against its own user, install Support for the whole PC.
+  - *Always limited, never elevated.* The control level is `limited`. The app ignores
+    a check-in or a `device.json` that says `full`, and the relay refuses a full-control
+    `hello` from a PC recorded as limited. The setup and the background process refuse to run with an
+    administrator's elevated token (UAC off for an administrator, the built-in
+    Administrator, "Run as administrator"), and say why. An administrator's filtered token under UAC is a
+    normal user token and is accepted. They also refuse a Windows session that belongs to another account,
+    so "Run as different user" cannot put one person's Support on another person's screen.
+  - *What it puts on the PC.* `%LOCALAPPDATA%\Programs\SupportMCP`, open to that user, SYSTEM and
+    Administrators with nothing inherited, and the `HKCU` values
+    `...\Run\SupportMcpTray` and `...\Uninstall\SupportMcpDevice`. Nothing goes to `HKLM` or
+    Program Files, and there is no service or scheduled task. The key in
+    `device.json` is protected with DPAPI for the current user, so a copy of the file is
+    useless on another PC or to another account.
+  - *How it runs.* `support.exe --user-agent` does the service's work as the user, in the user's own Windows
+    session, and only while that session is active. One runs per user. The tray starts it at sign-in and
+    again after it ends, after 2 seconds and then a wait that doubles up to 5 minutes. A sign-out or a
+    restart ends it. A session the person allowed is joined again after the next sign-in without a new question,
+    as the service does after a restart.
+  - *Names other accounts cannot use.* Its pipes, events and mutexes carry the user's SID, and
+    their access lists admit that user only (the mutexes and events also SYSTEM and Administrators).
+    Another account can still take a `Global` name or a pipe name first. An object is used only when this user,
+    SYSTEM or Administrators own it, and the tray, the wizard and the corner window talk only to a
+    process of the same user. A squatter can stop it from starting, not read it or steer it.
+  - *Updates.* The same signed note, version, size and SHA-256 checks, and the same trial. The switch, the deadline watcher and
+    the tray stand in for the service's failure action: a new version that does not start, ends or is refused is
+    undone and never tried again. The `HKCU` entries move to a new version only when its trial is committed, so a restart in the middle starts
+    the old tray, which can undo it. The files are in a folder the user can write, unlike the locked folder of the service, so
+    the check protects against a bad download and not against the user's own programs.
+  - *The organization decides.* `HKLM\SOFTWARE\Policies\SupportMCP`, DWORD `DisableUserInstall` = 1,
+    forbids it. The setup refuses, and a running install ends its session, closes its doorbell, stops checking in and
+    says so in the tray. It reads the value at start, before each check-in and session, at least
+    every 30 seconds between them and every 2 seconds during a session. A policy key the account may not
+    read counts as forbidden. The app never writes there. It is a setting the app honours, not
+    a barrier: AppLocker or App Control for Business is what stops a program. When one of those, or an antivirus, blocks the
+    app, the setup says that it did not finish, removes what it made and tells the relay to forget the PC. It never tries another way.
+  - *Uninstall.* From Settings > Apps or the tray, with no Windows permission prompt. It tells the relay to forget the PC, ends the
+    session, the background process and the tray, and removes the entries and the folder.
 - **Connecting to a saved PC.** A technician's agent connects with
   `device_connect`; the PC's own service decides what happens next. A one-off
   link is unchanged. These rules hold:

@@ -7,6 +7,7 @@ import {
   BUILTIN_ROLES, FACTOR_PERMISSIONS, OPEN_PERMISSIONS, PERMISSIONS, needsSecondFactor, permissionForTool,
 } from '../src/permissions.js';
 import { livePointer } from '../src/devices.js';
+import { listTools } from '../src/mcp.js';
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const HOUR = 3_600_000;
@@ -60,6 +61,17 @@ test('device_list returns the team shape with online from one Registry request, 
   assert.match((await w.tool(TECH, 'device_list', { site: 'not-an-id' })).error, /site must be an id/);
   const after = [a.id, b.id, pending.id].sort()[0];
   assert.equal((await w.tool(TECH, 'device_list', { after })).devices.length, 2);
+});
+
+test('device_list shows the os of a PC installed for one Windows account as sent, and its description says what it means', async (t) => {
+  const w = await world(t);
+  const os = 'Windows 11 Pro 25H2 (build 26200) (this user only)';
+  const pc = await w.addPc({ name: 'My laptop', control: 'limited' });
+  w.db.sqlite.prepare('UPDATE devices SET os = ? WHERE id = ?').run(os, pc.id);
+  assert.equal((await w.tool(VIEW, 'device_list')).devices[0].os, os);
+  const { description } = listTools().find((tool) => tool.name === 'device_list');
+  assert.match(description, /ends with "\(this user only\)" is Support installed for a single Windows account/);
+  assert.match(description, /only while that person is signed in/);
 });
 
 test('device_list needs devices.view; a registry that cannot be read reports every PC offline', async (t) => {

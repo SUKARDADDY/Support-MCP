@@ -648,7 +648,7 @@ bad value is 400 `text/plain`. Plain `http:` on any host except loopback is 403.
 Any method other than `GET` and `POST` is 405 (`Allow: GET, POST`). Without an
 app bundle the answer is 404.
 
-- `GET /install` answers 200 `text/html`, `Cache-Control: no-store`,
+- `GET /install` says that Windows asks once for permission, except for "only for me". It answers 200 `text/html`, `Cache-Control: no-store`,
   `Referrer-Policy: same-origin` and a CSP with `default-src 'none'` and
   `form-action 'self'`. The page is in the style of the `/j/` download page, in
   English and Hebrew, headed "Set up Support on this PC", with a download button
@@ -775,6 +775,9 @@ with at least one key answers 200 with the same `device`. Logged as
 PC's app sends `access: "any"` here when someone at the PC turns on "any time",
 and never sends `access: "ask"`; the one-way rule is the app's, since the wire lets
 the key's holder set either mode.
+
+A PC installed for one Windows account sends an `os` that ends with ` (this user only)`
+([Saved PC for one Windows account](#saved-pc-for-one-windows-account)). The relay stores and shows it as sent.
 
 `POST /device/leave`, key: `{"protocol":1}` answers 200
 `{"protocol":1,"removed":true}`, deletes the row and so the key, and logs
@@ -2289,8 +2292,8 @@ every guarded frame in `Client.Execute` before it runs, whoever sent it. `Rules.
 - A raw `run` gets `RunScreen` only: a command that names a protected program or folder is `protected_program` or `protected_folder`, and one
   whose verb restarts, shuts down, installs, uninstalls or closes a program (`Restart-Computer`, `Stop-Computer`, `shutdown`, `msiexec`, `wusa`,
   `taskkill`, `Stop-Process`, `kill`) while that action is not `allow` is `use_tool`. The Support app is protected whatever the rules say: a
-  command that names `support.exe` or a version file, the service `SupportMcpDevice`, the Run value `SupportMcpTray`, the word `SupportMCP` or
-  the install folder is `protected_program` or `protected_folder`, and so is one that ends programs and names the app. It is a guardrail, not a
+  command that names `support.exe` or a version file, the service `SupportMcpDevice`, the Run value `SupportMcpTray`, the words `SupportMCP` or
+  `SupportMcpUser`, or the install folder is `protected_program` or `protected_folder`, and so is one that ends programs and names the app. It is a guardrail, not a
   boundary. It goes ahead with the last good rules when no answer comes. Screen frames are checked for the hide list only
   ([Hidden programs](#hidden-programs)).
 
@@ -2836,7 +2839,7 @@ one of a valid code or a slug. It refuses a session footer.
 
 | Role | Runs as | Does |
 |---|---|---|
-| none, with a device footer | the owner | the setup wizard, "Support setup", five steps (code, name, how support connects, how much control, install). Nothing is preselected for the last two. It first checks for the `SupportMcpDevice` service and, if it exists, says "Support is already set up on this PC" and opens the tray. It starts `--device-install` elevated with `ShellExecuteEx` `runas` and reads the exit code. After exit 0 or 10 it starts the installed exe with `--tray` as the owner |
+| none, with a device footer | the owner | the setup wizard, "Support setup", five steps (code, name, how support connects, how much control, install). Nothing is preselected for the last two. It first checks for the `SupportMcpDevice` service and, if it exists, says "Support is already set up on this PC" and opens the tray. It starts `--device-install` elevated with `ShellExecuteEx` `runas` and reads the exit code. After exit 0 or 10 it starts the installed exe with `--tray` as the owner. The control step has a third choice, [an install for one account](#saved-pc-for-one-windows-account), which starts no elevated step. When the UAC prompt gets a No, or the account cannot elevate (UAC is off and it is no administrator, or the policy that denies every request, error 1260), the wizard says that the person can go back and choose it |
 | `--device-install <nonce> <answers>` | administrator, through UAC | stages and holds its exe like `--elevate-install`, turns on the safe DLL search, reads its own file and footer once, and goes ahead only if the wizard's named event for `<nonce>` still exists and is not set. `<answers>` is one base64url JSON argument: name (1 to 100 characters), access, control, and either the code or "use the workspace" (at most 1,024 characters; no key). It takes the origin and the workspace from its own footer. Exit codes: 0 active, 10 pending, 20 code invalid, 21 network, 22 refused, 23 already set up, 24 blocked (another program made the setup mutex first, or made it so this account cannot open it; the wizard says "Another program is blocking Support. Restart the PC and try again." and offers Try again). It pairs over `/device/pair`, creates `%ProgramFiles%\SupportMCP` with the locked ACL, writes `support.exe` (the exe without its footer, Users may read and run it), `device.json` and `history.json` (locked), registers the service `SupportMcpDevice` ("Support device service", LocalSystem, automatic, restart on failure, quoted path, `--device-service`), the `HKLM` Run value `SupportMcpTray` and the Apps entry, and starts the service. Any failure after pairing sends `/device/leave` with the new key and rolls back only what this run made. One install or remove runs at a time, under the `Global\SupportMcpDeviceSetup` mutex, which the install owns as Administrators; a second gets "already set up". Any signed-in user can make a `Global` name before the install does, with an access list of their own, and Windows then opens theirs and ignores ours. So a mutex that already exists is used only when SYSTEM or Administrators own it, and one whose owner cannot be read, or that this account may not open, counts as hostile (exit 24). It never touches `HKLM\SOFTWARE\SupportMCP` |
 | `--device-service` | LocalSystem, session 0 | reads `device.json` and checks in with `/device/hello` at start, then on the schedule in [The check-in schedule](#the-check-in-schedule): every 6 hours plus up to 10 minutes of jitter, at each ring and when the doorbell connects, while the PC is active and its doorbell is up; otherwise every 5 minutes measured from the last answer plus up to 30 seconds of jitter (always, while pending). After a network error it retries after 1 minute, doubling to 15. A 200 updates the name, access, control and state (active or pending); control only goes down, because a check-in can lower full to limited and never raises it. A 401 means removed (after active) or expired (while pending), and ends check-ins and the doorbell for good. A 426 means the app needs an update and is retried every 6 hours. It keeps the last 50 history lines in `history.json`. It keeps the doorbell open from its start. An active PC's answer may carry `session`; the service then hosts it as [Sessions on the PC](#sessions-on-the-pc) says. Outside a session it runs no command, takes no screenshot and opens no file for the relay. It downloads and switches to an update only while no session is waiting or live (a session in the answer, or a run that has not finished, holds updates back). When an answer carries `update` and the checks in [Updates](#updates) pass, it downloads the release, writes it as `support-<version>-<8 hex>.exe` in the install folder with the app's ACL from the moment it exists, reads it back and hashes it through a handle that denies writing (held until it stops), records it in `update.json`, and starts its own exe with `--device-update <file>`. A release whose download or checks failed is tried again an hour later at the earliest. Starting on trial (below), it records `"started": true` in the trial, renews the deadline to at least 4 minutes from now, and starts `--device-update-rollback --at-deadline` from the old exe. On trial, a 200, 202 or 401 commits; a 426 or any other refusal (a 4xx) starts `--device-update-rollback` from the old exe instead; no network or a 5xx keeps the trial open and retries the hello every 30 seconds, and commits once the deadline is 90 seconds away or less. A commit that finds the setup mutex held tries again 5 seconds later. A service that starts while its own rollback was cut short starts `--device-update-rollback` again; a trial record that names neither its file nor the old one and is 10 minutes past its deadline is cleared, keeping the failed versions and the previous file. Outside a trial it deletes every version file but its own and the previous one; one a tray still runs is renamed to `<name>.<8 hex>.del` and that name is queued for the next restart |
 | `--device-update <file>` | LocalSystem, session 0, a child of the service | the switch. It takes the setup mutex (busy: exit 30), checks that `<file>` is the version file the service recorded in `update.json` and hashes it again through a handle that denies writing (refused: exit 31), and writes the trial (`from`, `to`, both versions, a 4-minute deadline). It sets the service's failure actions to run `"<old exe>" --device-update-rollback` on every failure, crashes and stops with an error alike; stops the service (stopped or stopping already is fine); points the service's command line, the `HKLM` Run value and the Apps entry's `UninstallString`, `DisplayVersion` and `EstimatedSize` at the new file; and starts it. It then watches `update.json` and rolls back itself if the trial is still open at its deadline, as `update.json` holds it then, and at least 4 minutes after it started (exit 32), else exits 0. Its hold on the file ends before the watch |
@@ -2881,9 +2884,61 @@ may not open, it picks a new part. The SAS mutex (`Global\SupportMcp-Sas`) and t
 update lock (the setup mutex) follow the same rule; a squatted SAS mutex is
 skipped as busy, and a squatted update lock holds the update back.
 
+### Saved PC for one Windows account
+
+The setup's third control choice, "Limited support, only for me", installs the same
+app for the signed-in Windows account, with no administrator. The wire, the engine, the
+rules, the updates and the tray are the ones above. `Scope` in the source holds what differs,
+and `UserScope` is this install:
+
+| | The whole PC | One account |
+|---|---|---|
+| Folder | `%ProgramFiles%\SupportMCP`, SYSTEM and Administrators (Users may run the exe) | `%LOCALAPPDATA%\Programs\SupportMCP`, that user, SYSTEM and Administrators |
+| Startup value, Apps entry | `HKLM` | `HKCU`, the same names, with `--tray --user` and `--uninstall --user` |
+| Background process | the service `SupportMcpDevice` | `support.exe --user-agent`, started and watched by the tray |
+| Control | `full` or `limited` | always `limited`, also when a check-in or `device.json` says `full` |
+| The key in `device.json` | `key` | `key_protected`: DPAPI for the current user, base64 |
+| Status pipe | `SupportMcpDevice-ui` | `SupportMcpUser-<SID>-ui`, that user only |
+| Corner window and helper pipes | `SupportMcp-<id>-ui`, `SupportMcpDevice-<id>-h<pid>-op` and `-st` | `SupportMcpUser-<SID>-<id>-ui`, `SupportMcpUser-<SID>-<id>-h<pid>-op` and `-st`, that user only |
+| Setup lock | `Global\SupportMcpDeviceSetup` | `Global\SupportMcpUser-<SID>-Setup` |
+| Uninstall event | `Global\SupportMcpDeviceUninstall-<32 hex>` | `Global\SupportMcpUser-<SID>-Uninstall-<32 hex>` |
+| Who may own these | SYSTEM, Administrators | those and that user |
+| The tray trusts | a pipe server in session 0 | a pipe server that runs as that user |
+
+- *The reported `os`* ends with ` (this user only)`. The app cuts the front part so the whole stays
+  within 100 characters. There is no other mark: no new field and no new column.
+- *Corner window.* It is in a job of the background process, so it closes with it. The service's window stays instead, to say that the
+  service cannot be reached.
+- *Setup.* The wizard does the install itself, without `--device-install` and without a UAC prompt. It
+  refuses when the token is an administrator's elevated one (exit 25), when the Windows session belongs to
+  another account (26) and when the policy below forbids it (27). It answers 23 when Support is installed for
+  the whole PC or for this account already. When the background process does not start it undoes
+  everything, sends `/device/leave` and says that setup did not finish (28).
+- *The background process.* `--user-agent` refuses to run for the same reasons as the setup, except
+  that under the policy it stays up to say so. It holds the mutex `Global\SupportMcpUser-<SID>-Agent`, so one runs per
+  user, and makes the event `Global\SupportMcpUser-<SID>-Agent-<pid>`. That event shows which process it is, and
+  setting it asks for a clean stop. It hosts a session only in its own Windows session and only while that
+  session is active, and declines `nobody` otherwise. It never sends an `end` when Windows signs out or
+  restarts, so an accepted session is rejoined after the next sign-in.
+- *The tray* starts it at sign-in and again after it ends: after 2 seconds, doubling to 5 minutes, and from 2
+  seconds again after a run of 10 minutes. It starts nothing while Windows signs out or while the setup lock is held. Its mutex is
+  `Local\SupportMcpUser-<SID>-Tray`, so it can run beside the tray of a whole-PC install.
+- *The policy.* `HKLM\SOFTWARE\Policies\SupportMCP` (64-bit view), DWORD `DisableUserInstall` = 1. The background process
+  reads it at start, before each check-in and session, at least every 30 seconds between them and every 2 seconds in a session.
+  While it is set, the session ends, the doorbell closes, no request goes out, and the pipe's `state` is
+  `forbidden`. A policy key the account may not read counts as set. The app never writes it.
+- *A key Windows cannot open* (an administrator reset the password of a local account) gives the state `key_lost`: no
+  request goes out, `device.json` is left as it is, and the tray says to uninstall and set up again.
+- *Updates.* `--device-update <file> --user` and `--device-update-rollback [--at-deadline] --user`. The open trial in
+  `update.json` says which exe the background process runs. The `HKCU` entries move to the new version at the commit,
+  not at the switch. In place of the service's failure action, the switch and the deadline watcher roll back when the
+  background process is gone at two looks in a row (2 seconds apart), and the tray runs the old exe's rollback when it ends during a trial.
+- *Uninstall.* `--uninstall --user` runs from a Temp copy and removes everything itself, with no elevated step. Files that are
+  still in use after 10 seconds are set aside, and a detached `cmd` deletes them within about a minute.
+
 ### Sessions on the PC
 
-What the service does with a session. The relay's side is in
+What the service does with a session. In an install for one account the background process does the same. The relay's side is in
 [Saved-PC sessions](#saved-pc-sessions).
 
   - *The pointer.* Each active PC's `/device/hello` answer may carry `session`:

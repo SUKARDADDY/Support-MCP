@@ -192,7 +192,15 @@ the refusals and the footer bytes, and `test/devices.test.js`,
 and the owner contact. The last native check must stay "PASS executable session
 overlay".
 
-The service, the helper and the install need administrator rights and a real
+An install for one Windows account needs no administrator, so the native tests run it for real (`UserInstallTests`). A copy of
+the test exe plays `support.exe` on a scope of its own: a temp folder, names that no real install uses, and a
+throwaway key under `HKCU\Software`. The test sets it up against the fake relay and checks its folder, its entries and its protected
+key. It runs a session, kills the background process and waits for it to come back, updates to a version that stays, to one
+that does not start and to one the relay refuses, sets the policy and lifts it, uninstalls, cleans a leftover and installs again. In
+session 0 the session part prints SKIP, because nobody is signed in there. `UserScopeTests` covers the names,
+the access lists, the refusals and the squatters, and checks that the whole-PC names are unchanged.
+
+The service, the helper and the install for the whole PC need administrator rights and a real
 console session, so the native tests do not run them. Check them by hand on a
 Windows 11 PC or VM with UAC on, against `wrangler dev` (see below; raise
 `SESSION_TTL_MS` in `.dev.vars` so a session lasts long enough). The app accepts
@@ -720,6 +728,15 @@ last must be unchanged from before you installed:
   finds nothing
 - `reg query HKLM\SOFTWARE\SupportMCP` is untouched. It belongs to one-off
   sessions. Compare its output before the install and after the uninstall.
+
+For an install for one account, sign in as a standard user and choose "Limited support, only for me". Check that no UAC prompt
+shows, that `os` in `GET .../devices` ends with "(this user only)", and that a session works in both access modes (`run`, files,
+a screenshot, a click and typing). Lock the PC: `run` must still work and a screenshot must say that the screen cannot be reached. Restart
+the PC and sign in: the PC comes back. End `support.exe --user-agent` in Task Manager: the tray starts it again. As an administrator set
+`reg add HKLM\SOFTWARE\Policies\SupportMCP /v DisableUserInstall /t REG_DWORD /d 1 /reg:64`: the tray says that the organization does
+not allow it, and the wizard refuses the third choice. After the uninstall, nothing may be left of
+`%LOCALAPPDATA%\Programs\SupportMCP`, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`SupportMcpTray`),
+`HKCU\...\Uninstall\SupportMcpDevice` and the pipes that start with `SupportMcpUser-`.
 
 Also check that `GET .../devices` no longer lists the PC and that its old key
 answers 401 on `/device/hello`. Stop the relay and uninstall once more on a new

@@ -9,6 +9,42 @@ The Mac app has its own version line, apart from the relay's. Its entries are he
 "Mac" and its releases are tagged `mac-v<version>`. Every other entry is the relay's
 version, which the Windows app and the technician app share, tagged `v<version>`.
 
+## [1.2.0] - 2026-12-31
+
+A person without administrator rights can install Support for their own Windows account. The install for the whole PC,
+one-off links and the Mac apps are unchanged. No migration, no new tool and no change to the PC wire: a relay on 1.0.0
+accepts a PC installed this way.
+
+1.1.0 was merged but never released by itself. This release brings it too, so read its entry below, with the deploy
+settings it needs and what a rollback to 1.0.0 loses.
+
+### Added
+
+- A third choice in the setup wizard, "Limited support, only for me". It needs no administrator and Windows shows no
+  permission prompt. It is always limited support, and it works only while that person is signed in to Windows. It lives
+  in `%LOCALAPPDATA%\Programs\SupportMCP` with startup and Apps entries under `HKCU`, and adds no service, no scheduled
+  task and nothing under `HKLM` or Program Files. The tray, the question before a session, the corner window, the rules,
+  updates with trial and rollback, and uninstall work as for the whole PC.
+- Such a PC reports an `os` that ends with "(this user only)", so the team sees it in `device_list`, the API and the
+  technician app.
+- An organization can forbid it: the DWORD `DisableUserInstall` = 1 under `HKLM\SOFTWARE\Policies\SupportMCP`. The wizard
+  then refuses the third choice, and an install that is already there ends its session, stops checking in and says why
+  in the tray.
+
+### Changed
+
+- The wizard's first two control choices say that Windows asks for an administrator. When Windows gets no permission, or
+  the account cannot get it, the wizard says that the person can go back and choose the third one.
+- The install page says that Windows asks for permission except for "only for me".
+
+### Security
+
+- An install for one account is only as strong as that account. Any program that runs as that user can read the PC's
+  key, change the app or stop it, so the rules the PC enforces hold only as far as the account is trusted. The relay's
+  own checks do not depend on it. Use the install for the whole PC where that matters.
+- It refuses an administrator's elevated token, both at setup and in the background process, so it never acts with more
+  than the user's normal rights. The PC's key is stored protected with Windows data protection (DPAPI) for that user.
+
 ## [1.1.0] - 2026-12-22
 
 Privacy: the relay deletes what it holds about a session, an AI task or a closed queue item `KEEP_DAYS` after it ended,

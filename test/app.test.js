@@ -571,6 +571,11 @@ test('/install shows a self-contained bilingual setup page that downloads nothin
   assert.match(html, /<h1>Set up Support on this PC<\/h1>/);
   // The code is normalised to the form the technician sees, ABCDE-FGH23.
   assert.match(html, /<form method="post" action="\/install\?code=ABCDE-FGH23"><button type="submit">Download Support/);
+  // Windows asks for permission, except for the install that needs no administrator. In both languages.
+  assert.match(html, /Windows asks once for permission, except when you choose &ldquo;only for me&rdquo;/);
+  assert.match(html, /If you choose <strong>Limited support, only for me<\/strong>, Windows does not ask/);
+  assert.match(html, /אם בוחרים <bdi dir="ltr"><strong>Limited support, only for me<\/strong><\/bdi>, Windows לא מבקש אישור/);
+  assert.match(html, /אלא אם בוחרים <bdi dir="ltr">&ldquo;only for me&rdquo;<\/bdi>/);
   assert.equal((html.match(/<form/g) || []).length, 1);
   assert.ok(html.includes('This link carries a setup code that works once, for 10 minutes.'));
   assert.ok(html.includes('Support stays on this PC until you uninstall it from Windows Settings (Control Panel on Windows 7 and 8.1).'));

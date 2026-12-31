@@ -467,26 +467,27 @@ test('macReleaseFrom reads the two Worker secrets, and anything missing or malfo
 
 test('the offer rules hold for a Mac release: its own version, its own signing time, the same stages', async () => {
   const now = 1_794_000_000_000;
-  const release = { version: '1.2.0', note: 'n', signature: 's', signedAt: now / 1000 - 72 * 3600 };
+  const mac = '98.0.0'; // never this relay's own version
+  const release = { version: mac, note: 'n', signature: 's', signedAt: now / 1000 - 72 * 3600 };
   const pc = (extra = {}) => ({ status: 'active', workspace: 'default', id: 'a'.repeat(20), app_version: '1.0.0', ...extra });
-  const group = await groupOf('1.2.0', 'default', 'a'.repeat(20));
+  const group = await groupOf(mac, 'default', 'a'.repeat(20));
   // The default expects the Windows release's VERSION, so a Mac release is offered only when its version is passed.
   assert.equal(await offerAtCheckIn(release, pc(), '', now), false);
-  assert.equal(await offerAtCheckIn(release, pc(), '', now, '1.2.0'), true);
-  assert.equal(await offerAtCheckIn(release, pc({ app_version: '1.2.0' }), '', now, '1.2.0'), false, 'at the release');
-  assert.equal(await offerAtCheckIn(release, pc({ status: 'pending' }), '', now, '1.2.0'), false);
-  assert.equal(await offerAtCheckIn(release, pc(), 'pause', now, '1.2.0'), false);
+  assert.equal(await offerAtCheckIn(release, pc(), '', now, mac), true);
+  assert.equal(await offerAtCheckIn(release, pc({ app_version: mac }), '', now, mac), false, 'at the release');
+  assert.equal(await offerAtCheckIn(release, pc({ status: 'pending' }), '', now, mac), false);
+  assert.equal(await offerAtCheckIn(release, pc(), 'pause', now, mac), false);
   // The stage counts from the Mac note's own date.
   const fresh = { ...release, signedAt: now / 1000 };
-  assert.equal(await offerAtCheckIn(fresh, pc(), '', now, '1.2.0'), group < 10, `stage 10, group ${group}`);
+  assert.equal(await offerAtCheckIn(fresh, pc(), '', now, mac), group < 10, `stage 10, group ${group}`);
   // A Mac prerelease needs a pinned rollout, and is offered on a refusal only the same way.
-  const pre = { ...release, version: '1.3.0-rc.1' };
-  assert.equal(await offerAtCheckIn(pre, pc(), '', now, '1.3.0-rc.1'), false);
-  assert.equal(await offerAtCheckIn(pre, pc(), '100', now, '1.3.0-rc.1'), true);
-  assert.equal(offerOnRefusal(release, '', '1.2.0'), true);
+  const pre = { ...release, version: `${mac}-rc.1` };
+  assert.equal(await offerAtCheckIn(pre, pc(), '', now, `${mac}-rc.1`), false);
+  assert.equal(await offerAtCheckIn(pre, pc(), '100', now, `${mac}-rc.1`), true);
+  assert.equal(offerOnRefusal(release, '', mac), true);
   assert.equal(offerOnRefusal(release, ''), false, 'not the Windows version');
-  assert.equal(offerOnRefusal(release, 'pause', '1.2.0'), false);
-  assert.equal(offerOnRefusal(pre, '', '1.3.0-rc.1'), false);
+  assert.equal(offerOnRefusal(release, 'pause', mac), false);
+  assert.equal(offerOnRefusal(pre, '', `${mac}-rc.1`), false);
 });
 
 test('sign-release --product mac signs a six-line note with a throwaway key and names the assets', () => {
