@@ -15,6 +15,18 @@ and `Support Join.app`, in `mac-agent/`) and the scripts in `cf/` and `scripts/`
 scope.
 Test only against your own deployment, never someone else's.
 
+## An install for one Windows account
+
+A person can install the Windows app for their own account without an administrator
+("Limited support, only for me"). It protects less than the install for the whole PC.
+Any program that runs as that user can read the PC's key, change the app's files or stop
+it, so the rules the PC enforces are only as strong as that account. This is how such an
+install works, not a vulnerability. Reports that matter: another account or the network
+reaching it, more rights than the user's normal ones, or a way around the
+`DisableUserInstall` policy by the app itself. An organization that must block it should also use AppLocker
+or App Control for Business, because a policy value the app reads cannot stop a changed copy of the app. The
+[security model](docs/security-model.md) has the details.
+
 ## Check the Windows app binary
 
 `src/app-bundle.json` holds the compiled Windows app. On every push and pull

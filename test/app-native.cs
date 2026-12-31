@@ -127,6 +127,10 @@ sealed class FakeDevice : IDisposable {
     public volatile bool Refuse;
     // A hello can answer with its own body after a delay, so a test can hold one in flight while another request runs.
     public volatile string HelloBody; public volatile int HelloDelayMs;
+    // A pair can answer with its own body. DeviceLog: every /device request as {path, auth, body}.
+    public volatile string PairBody;
+    public readonly List<Dictionary<string, object>> DeviceLog = new List<Dictionary<string, object>>();
+    public List<Dictionary<string, object>> Device(string path) { lock (DeviceLog) return DeviceLog.FindAll(delegate(Dictionary<string, object> e) { return Wire.Text(e, "path") == path; }); }
     // /agent, a saved PC's session (PR 6): every request is logged as {query, auth, attach, body}. A decline or an end is
     // answered with end (DeclineStatus may make a decline fail), a hello with a welcome naming AgentDriver, a poll with
     // the next queued frame or, after a short wait, idle, and a result with an ack (kept by id).
@@ -205,9 +209,10 @@ sealed class FakeDevice : IDisposable {
             if (Refuse) { ctx.Response.Abort(); return; }
             if (ctx.Request.Url.AbsolutePath == "/install") { Install(ctx); return; }
             if (ctx.Request.Url.AbsolutePath == "/agent") { AgentReply(ctx); return; }
-            string path = ctx.Request.Url.AbsolutePath, body = path == "/device/hello" && HelloBody != null ? HelloBody : Body;
+            string path = ctx.Request.Url.AbsolutePath, body = path == "/device/hello" && HelloBody != null ? HelloBody : path == "/device/pair" && PairBody != null ? PairBody : Body;
             LastPath = path; LastAuth = ctx.Request.Headers["Authorization"];
             using (var r = new StreamReader(ctx.Request.InputStream)) LastJson = r.ReadToEnd();
+            lock (DeviceLog) DeviceLog.Add(Wire.Map("path", path, "auth", LastAuth, "body", LastJson));
             if (path == "/device/hello" && HelloDelayMs > 0) Thread.Sleep(HelloDelayMs);
             byte[] bytes = Encoding.UTF8.GetBytes(body);
             ctx.Response.StatusCode = Status; ctx.Response.ContentType = "application/json"; ctx.Response.ContentLength64 = bytes.Length;
@@ -511,8 +516,27 @@ public static class AppTests {
         Assert(DeviceSetup.OsName("Windows 10 Pro", "26200", "25H2") == "Windows 11 Pro 25H2 (build 26200)", "Windows 11 by its build");
         Assert(DeviceSetup.OsName("Windows 10 Pro", "19045", "22H2") == "Windows 10 Pro 22H2 (build 19045)", "Windows 10 stays Windows 10");
         Assert(DeviceSetup.OsName("Windows 7 Professional", "7601", null) == "Windows 7 Professional (build 7601)", "Windows 7 has no release");
+        // An install for one account says so at the end, within the relay's 100 characters: the front is cut, never the suffix.
+        Assert(DeviceSetup.OnlyUserOs("Windows 11 Pro 25H2 (build 26200)") == "Windows 11 Pro 25H2 (build 26200) (this user only)", "the suffix of an install for one account");
+        Assert(DeviceSetup.OnlyUserOs(new string('x', 100)).Length == 100 && DeviceSetup.OnlyUserOs(new string('x', 100)).EndsWith("xx (this user only)", StringComparison.Ordinal), "a long name is cut in front of the suffix");
+        Assert(!DeviceSetup.Os().EndsWith(DeviceSetup.OnlyUserSuffix, StringComparison.Ordinal) && Scope.Machine.Os() == DeviceSetup.Os(), "an install for the whole PC never carries it");
         Assert(DeviceSetup.OsName(null, "7601", null) == "Windows (build 7601)" && DeviceSetup.OsName(new string('x', 300), "1", null).Length == 100, "no name, and the cap");
         Assert(DeviceSetup.Os().StartsWith("Windows", StringComparison.Ordinal) && DeviceSetup.Os().IndexOf("NT 6.2", StringComparison.Ordinal) < 0, "this PC's line names Windows, not NT 6.2: " + DeviceSetup.Os());
+        // The third choice of the control step, and the two dead ends that point at it.
+        Assert(DeviceSetup.Missing(DeviceSetup.Screen.Control, "", false, "", null, null) != "" && DeviceSetup.Missing(DeviceSetup.Screen.Control, "", false, "", null, DeviceSetup.OnlyMe) == "", "the third choice is a choice, and none is made for the person");
+        Assert(DeviceSetup.OnlyMeTitle == "Limited support, only for me" && DeviceSetup.OnlyMeDetail == "No administrator needed. Works only while you are signed in to Windows.", "its words");
+        Assert(DeviceSetup.FullDetail.EndsWith("Windows asks for an administrator.", StringComparison.Ordinal) && DeviceSetup.LimitedDetail.EndsWith("Windows asks for an administrator.", StringComparison.Ordinal), "the first two say that Windows asks for an administrator");
+        ThrowsData(delegate { DeviceSetup.DecodeAnswers(DeviceSetup.EncodeAnswers("PC", "ask", DeviceSetup.OnlyMe, "ABCDE-FGH23")); }, "the third choice never reaches the elevated step");
+        Assert(DeviceSetup.OnlyMeHint.Contains(DeviceSetup.OnlyMeTitle) && DeviceSetup.OnlyMeHint.Contains("go back"), "the way on names it");
+        foreach (string end in new string[] { DeviceSetup.DeclinedText, DeviceSetup.UnavailableText }) {
+            Assert(DeviceSetup.WayOn(end, 0) == end + DeviceSetup.OnlyMeHint, "both dead ends point at it");
+            foreach (int no in new int[] { DeviceSetup.Forbidden, DeviceSetup.RunsElevated, DeviceSetup.OtherAccount }) Assert(DeviceSetup.WayOn(end, no) == end, "but not where it would be refused: " + no);
+        }
+        Assert(DeviceSetup.OnlyMeText("ask").Contains("asks you here") && DeviceSetup.OnlyMeText("any").Contains("can connect any time.") && !DeviceSetup.OnlyMeText("any").Contains("nobody"), "the last screen's mode text for one account");
+        foreach (string a in new string[] { "ask", "any" }) Assert(DeviceSetup.OnlyMeText(a).EndsWith("Support works only while you are signed in to Windows.", StringComparison.Ordinal), "and it says when it works");
+        foreach (int no in new int[] { DeviceSetup.RunsElevated, DeviceSetup.OtherAccount, DeviceSetup.Forbidden, DeviceSetup.NotStarted })
+            Assert(DeviceSetup.ExitText(no).Length > 20 && !DeviceSetup.ExitText(no).Contains("server") && DeviceSetup.After(no) == DeviceSetup.Screen.Install, "a refusal of the install for one account has its own reason: " + no);
+        Assert(DeviceSetup.ExitText(DeviceSetup.Forbidden) == "Your organization does not allow this on this PC." && DeviceSetup.ExitText(0) == "", "the policy's words, and none when nothing is refused");
         Console.WriteLine("PASS the setup wizard rules: code format, step validation, the answers argument, and the exit-code map");
     }
     // The elevated install's pure parts: the leftover decision, the service command line, the registry builders, the
@@ -682,6 +706,11 @@ public static class AppTests {
         Assert(TrayText.Tip(new string('x', 200)).Length <= 63, "the tooltip fits 63 characters");
         Assert(TrayText.VersionLine("0.5.1") == "Version 0.5.1" && TrayText.VersionLine("") == "" && TrayText.VersionLine(null) == "" && TrayText.VersionLine("<b>1</b>") == "", "the version line, hidden for an older service or junk");
 
+        // A PC the organization's policy forbids says so, and offers nothing but uninstall.
+        Assert(TrayText.State(DeviceState.Forbidden, "") == DeviceSetup.ForbiddenText && !TrayText.ShowMode(DeviceState.Forbidden) && !TrayText.CanCheck(DeviceState.Forbidden), "a forbidden PC says why, with no mode and no check");
+        Assert(string.Join(",", TrayText.Actions(DeviceState.Forbidden, "ask").ToArray()) == "uninstall", "and offers only uninstall");
+        Assert(TrayText.State(DeviceState.KeyLost, "").Contains("set it up again") && !TrayText.ShowMode(DeviceState.KeyLost) && string.Join(",", TrayText.Actions(DeviceState.KeyLost, "ask").ToArray()) == "uninstall", "one whose key Windows no longer opens says what to do");
+        Assert(TrayText.Down() == TrayText.NotRunning, "the machine-wide tray's words when the service does not answer");
         // The icon is drawn at run time: Create makes a handle, DestroyIcon frees it. A different color per state.
         IntPtr h = TrayIcon.Create(16, TrayIcon.ColorFor(DeviceState.Active));
         Assert(h != IntPtr.Zero, "the tray icon is drawn to a handle");
@@ -1520,6 +1549,330 @@ public static class AppTests {
         }
         Console.WriteLine("PASS uninstall with updates: the busy code, restaging from any version file, and ending trays by folder");
     }
+
+    // ---- an install for one Windows account (UserScope) ----------------------------------------------------------------
+    // The tests' own scope: a temp folder, names and HKCU paths no real install uses. A copy of this exe plays support.exe,
+    // and reads the scope from the environment it inherits ("folder|names|hive"), so real processes run the real roles.
+    const string UserTestVar = "SUPPORT_MCP_TEST_SCOPE";
+    static UserScope TestScope(string text) { string[] p = text.Split('|'); return new UserScope(p[0], p[1], p[2]); }
+    // What Program.Main does for these roles. Two files beside the folder steer it: crash.txt names a version file that
+    // ends at once, and policy.txt stands for the organization's policy.
+    static int UserRole(string[] args) {
+        string exe = System.Reflection.Assembly.GetExecutingAssembly().Location, folder = Path.GetDirectoryName(exe), beside = Path.GetDirectoryName(folder);
+        var scope = TestScope(Environment.GetEnvironmentVariable(UserTestVar)); Scope.Current = scope;
+        UserScope.ReadPolicy = delegate { return File.Exists(Path.Combine(beside, "policy.txt")) ? (object)1 : null; };
+        DeviceService.LookMs = 300; DeviceService.RefreshMs = 300;
+        string crash = Path.Combine(beside, "crash.txt");
+        if (args[0] == "--user-agent") return File.Exists(crash) && File.ReadAllText(crash) == Path.GetFileName(exe) ? 3 : scope.RunHere(exe);
+        if (args[0] == "--device-update" && args.Length == 3) return DeviceUpdate.Switch(exe, args[1], folder);
+        if (args[0] == "--device-update-rollback") return args.Length == 3 ? DeviceUpdate.WatchDeadline(folder) : DeviceUpdate.RollBack(folder);
+        return 99;
+    }
+    static string AclOf(System.Security.AccessControl.FileSystemSecurity s) {
+        var list = new List<string>();
+        foreach (FileSystemAccessRule r in s.GetAccessRules(true, true, typeof(SecurityIdentifier))) list.Add(r.IdentityReference.Value + (r.IsInherited ? " inherited " : " ") + r.AccessControlType + " " + NoSync(r.FileSystemRights));
+        list.Sort(StringComparer.Ordinal); return string.Join(";", list.ToArray());
+    }
+
+    // The scope's own rules: names and access lists carry this user only, who is trusted, when it refuses to run, the policy
+    // value, the key's protection, the growing wait, and that nothing of it reaches the machine-wide install.
+    static void UserScopeTests(string dir) {
+        var me = WindowsIdentity.GetCurrent().User; string tag = Guid.NewGuid().ToString("N").Substring(0, 8);
+        var real = new UserScope();
+        Assert(real.Folder == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\SupportMCP") && real.IsUser && !Scope.Machine.IsUser, "the folder is %LOCALAPPDATA%\\Programs\\SupportMCP");
+        foreach (string name in new string[] { real.PipeName, real.CornerPipe("0a1b2c3d"), real.HelperPipe("0a1b2c3d"), real.UninstallPrefix, real.TrayName }) Assert(name.Contains(me.Value) && name.Contains("SupportMcpUser-"), "every name carries the user's SID: " + name);
+        Assert(System.Text.RegularExpressions.Regex.IsMatch(real.HelperPipe("0a1b2c3d"), @"^SupportMcp[A-Za-z0-9-]{1,128}\z"), "the helper takes the pipe name");
+        foreach (string acl in new string[] { real.PipeAcl, real.CornerAcl, real.HelperAcl }) Assert(acl == "D:P(A;;GA;;;" + me.Value + ")", "every pipe admits this user and nobody else: " + acl);
+        Assert(real.Args("--tray") == "--tray --user" && Scope.Machine.Args("--tray") == "--tray", "the roles of a user install end with --user");
+        foreach (string role in new string[] { "--service", "--device-service", "--device-install", "--device-remove", "--elevate-install", "", "--user-agent" }) Assert(!UserScope.Takes(role), "a role that may run elevated or as SYSTEM never takes --user: " + role);
+
+        // It never runs with an administrator's elevated token, in session 0 or in someone else's session.
+        Assert(UserScope.Refuse(true, 1, true) == DeviceSetup.RunsElevated && UserScope.Refuse(true, 0, false) == DeviceSetup.RunsElevated, "an elevated token is refused first");
+        Assert(UserScope.Refuse(false, 0, true) == DeviceSetup.OtherAccount && UserScope.Refuse(false, 1, false) == DeviceSetup.OtherAccount && UserScope.Refuse(false, 1, true) == 0, "session 0 and another account's session are refused, the user's own is not");
+        bool elevated = SupportAccess.IsAdministrator(); int session = Process.GetCurrentProcess().SessionId;
+        Assert(UserScope.Refusal(false) == (elevated ? DeviceSetup.RunsElevated : session == 0 ? DeviceSetup.OtherAccount : 0), "this process as it is: " + UserScope.Refusal(false));
+
+        // The policy: a DWORD of 1, and nothing else, forbids. One this account may not read forbids too.
+        Assert(UserScope.Forbids(1) && !UserScope.Forbids(0) && !UserScope.Forbids(2) && !UserScope.Forbids("1") && !UserScope.Forbids(null), "only the DWORD 1 forbids");
+        var read = UserScope.ReadPolicy;
+        try {
+            UserScope.ReadPolicy = delegate { return 1; }; Assert(real.Forbidden() && !Scope.Machine.Forbidden(), "the policy counts for a user install only");
+            UserScope.ReadPolicy = delegate { throw new System.Security.SecurityException(); }; Assert(real.Forbidden(), "a policy that may not be read forbids");
+            UserScope.ReadPolicy = delegate { return null; }; Assert(!real.Forbidden(), "no policy allows");
+        } finally { UserScope.ReadPolicy = read; }
+        Assert(UserScope.PolicyKey == @"SOFTWARE\Policies\SupportMCP" && UserScope.PolicyValue == "DisableUserInstall", "the documented value");
+
+        // The key: never in the record as it is, and read back by this account.
+        var record = Wire.Map("origin", "x"); real.StoreKey(record, "smd1.default.id.secret");
+        string stored = Wire.Json().Serialize(record);
+        Assert(!stored.Contains("smd1") && !stored.Contains("secret") && !record.ContainsKey("key") && real.ReadKey(record) == "smd1.default.id.secret", "the key is stored protected and read back");
+        record["key_protected"] = "AAAA"; Assert(real.ReadKey(record) == "" && real.ReadKey(Wire.Map("key", "smd1.default.id.secret")) == "", "a damaged or a plain key is no key");
+        Assert(Scope.Machine.ReadKey(Wire.Map("key", "k")) == "k", "the machine-wide record is as it was");
+
+        // The wait before the next start grows from 2 seconds to 5 minutes.
+        Assert(UserScope.NextWait(0) == 2000 && UserScope.NextWait(1) == 4000 && UserScope.NextWait(5) == 64000 && UserScope.NextWait(8) == 300000 && UserScope.NextWait(1000) == 300000, "a growing wait, at most 5 minutes");
+
+        // OwnerCheck trusts this user only in this scope, and the scope never leaks into the machine-wide install.
+        Assert(real.TrustsOwner(me) && !real.TrustsOwner(FullAcl.UsersSid) && !Scope.Machine.TrustsOwner(me), "only this user's own objects are trusted beside SYSTEM's and Administrators'");
+        Assert(Scope.Current == Scope.Machine && Scope.Machine.PipeName == DeviceService.PipeName && Scope.Machine.PipeAcl == DeviceService.Sddl && Scope.Machine.CornerPipe("0a1b2c3d") == "SupportMcp-0a1b2c3d-ui"
+            && Scope.Machine.HelperPipe("0a1b2c3d") == "SupportMcpDevice-0a1b2c3d" && Scope.Machine.HelperAcl == "D:P(A;;GA;;;SY)" && Scope.Machine.CornerAcl == UiServer.Sddl && Scope.Machine.TrayName == "SupportMcpTray", "the machine-wide names and access lists are as they were");
+
+        // The names in the Global namespace: a squatter's mutex or event is refused, one of this user's own is used.
+        var scope = new UserScope(Path.Combine(dir, "none-" + tag), "SupportMcpUserTest" + tag, @"Software\SupportMcpTest-" + tag);
+        using (var mine = scope.SetupMutex()) {
+            // An administrator's or SYSTEM's own objects belong to an owner every scope trusts.
+            if (!SupportAccess.IsAdministrator()) try { scope.SetupMutex().Dispose(); throw new Exception("an object of this user was trusted outside this scope"); } catch (DeviceInstall.BlockedException) { }
+            Scope.Current = scope;
+            try { using (var again = scope.SetupMutex()) Assert(mine != null && again != null, "the setup lock opens twice for its user"); } finally { Scope.Current = null; }
+        }
+        string lockName = "Global\\SupportMcpUserTest" + tag + "-" + me.Value + "-Setup"; bool made;
+        var shut = new MutexSecurity(); shut.AddAccessRule(new MutexAccessRule(new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null), MutexRights.FullControl, AccessControlType.Allow));
+        if (!me.Equals(FullAcl.SystemSid)) using (var squat = new System.Threading.Mutex(false, lockName, out made, shut)) {
+            Assert(made, "a squatter took the setup lock's name");
+            try { scope.SetupMutex().Dispose(); throw new Exception("the scope used a lock it may not open"); } catch (DeviceInstall.BlockedException) { }
+        }
+        using (var other = new EventWaitHandle(false, EventResetMode.ManualReset, lockName))
+            try { scope.SetupMutex().Dispose(); throw new Exception("the scope used something that is no mutex"); } catch (DeviceInstall.BlockedException) { }
+
+        // The uninstall event of this scope admits its user, SYSTEM and Administrators only.
+        Scope.Current = scope;
+        try {
+            string part = Elevation.Nonce();
+            using (var e = DeviceService.OwnEvent(scope.UninstallPrefix + part)) {
+                Assert(e != null, "the uninstall event is made");
+                foreach (EventWaitHandleAccessRule r in e.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier))) Assert(r.IdentityReference.Equals(me) || r.IdentityReference.Equals(FullAcl.SystemSid) || r.IdentityReference.Equals(FullAcl.AdminsSid), "nobody else is on it: " + r.IdentityReference);
+                using (var w = DeviceService.WatchUninstall(part)) { Assert(w != null && !w.WaitOne(0), "the tray opens it"); DeviceService.SignalUninstall(part); Assert(w.WaitOne(0), "and sees the uninstall"); }
+            }
+            Assert(TrayText.Down() == TrayText.NotRunningUser, "the tray's words while the background process is away");
+            scope.StartRefused = DeviceSetup.RunsElevated; Assert(TrayText.Down() == TrayText.ElevatedUser, "and when it refuses an administrator's token");
+            // A key Windows no longer opens: no check-in, the tray says so, and the record is never written over.
+            string lost = Path.Combine(dir, "lost-" + tag); Directory.CreateDirectory(lost);
+            string lostJson = Wire.Json().Serialize(Wire.Map("origin", "http://127.0.0.1:9", "key_protected", Convert.ToBase64String(new byte[40]), "status", "active", "name", "PC", "access", "ask", "control", "full", "device_id", "d", "workspace", "default"));
+            File.WriteAllText(Path.Combine(lost, "device.json"), lostJson);
+            var keyless = new DeviceService(Path.Combine(lost, "support.exe"));
+            Assert(keyless.TestInit() && keyless.TestTerminal && Wire.Text(keyless.TestStatus(), "state") == DeviceState.KeyLost && Wire.Text(keyless.TestStatus(), "control") == "limited", "a key that cannot be opened is a state of its own, and control full in the file counts as limited");
+            using (keyless.TestCreateUninstall()) { }
+            Assert(File.ReadAllText(Path.Combine(lost, "device.json")) == lostJson, "device.json is left as it was");
+            // The app's own folder is protected from its tools, whatever the rules say.
+            Assert(AppGuard.Folders().Contains(scope.Folder) && RunScreen.Check("type \"" + Path.Combine(scope.Folder, "device.json") + "\"", new RulesDoc()) != null, "the install folder is protected");
+            Assert(RunScreen.Check("dir \\\\.\\pipe\\SupportMcpUser-1", new RulesDoc()) != null, "and so are its names");
+        } finally { Scope.Current = null; }
+        Assert(Scope.Current == Scope.Machine, "null is the machine-wide scope");
+        // The process's own token copy is the user's, and only for its own session while that is the active one (session 0 never is).
+        bool signedIn = real.Target().Kind != DeviceService.Target.Nobody;
+        IntPtr token = real.UserToken((uint)session); Assert((token != IntPtr.Zero) == signedIn && real.UserToken((uint)session + 1) == IntPtr.Zero, "a token for its own active session only");
+        if (signedIn) { using (var id = new WindowsIdentity(token)) Assert(id.User.Equals(me), "the token is this user's"); CommandJobClose(token); }
+        Assert(real.Target().Session == (uint)session, "a session runs in this Windows session only");
+        // The person switched users or disconnected: no token, so no question, command, file or screen operation until they are back.
+        var active = new DeviceService.TargetChoice { Kind = DeviceService.Target.Console, Session = 5 }; var away = new DeviceService.TargetChoice { Kind = DeviceService.Target.Nobody, Session = 5 };
+        Assert(UserScope.Here(active, 5) && !UserScope.Here(active, 6) && !UserScope.Here(away, 5), "a token only while the session is the active one");
+        Scope.Current = real; string own = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var gone = new ScreenHost(own, "SupportMcpUserTest-" + Guid.NewGuid().ToString("N").Substring(0, 8), own, "00000000", 0, true, true, (uint)session, me, delegate { return IntPtr.Zero; });
+        try {
+            string profile, refused = ""; try { gone.UserToken(out profile); } catch (ArgumentException e) { refused = e.Message; }
+            Assert(gone.Away() == ScreenHost.NotActive && refused == ScreenHost.NotActive && gone.UserName == Environment.UserName, "the person is away, and the session keeps their name: " + refused);
+            // Every kind of work is refused then, a forced close too, and goes on when they are back.
+            using (var relay = new FakeRelay()) {
+                long now = Client.UnixNow() / 1000; var full = new FakeRuled { IsLimited = true, Who = me, SessionId = (uint)session }; relay.Agent.Full = full; relay.Agent.Away = gone.Away;
+                Give(full, "a1", RulesMap("allow", "allow", "allow", "allow", "allow", NoNames, NoNames), now, now + 691200);
+                relay.Lifetime = 300000; relay.Start();
+                string note = Path.Combine(dir, "away.txt"), program; File.WriteAllText(note, "x");
+                using (var p = StartSleeper(dir, out program)) {
+                    try {
+                        foreach (var work in new Dictionary<string, object>[] {
+                            Wire.Map("type", "run", "command", "whoami", "timeout_s", 30), Wire.Map("type", "get_file", "path", note, "length", 10), Wire.Map("type", "put_file", "path", note, "data_b64", "eQ=="),
+                            Wire.Map("type", "screen", "action", Wire.Map("name", "screenshot")), Wire.Map("type", "programs", "action", "list"),
+                            Wire.Map("type", "programs", "action", "close", "name", program), Wire.Map("type", "programs", "action", "close", "pid", p.Id, "force", true) }) {
+                            work["rules_tag"] = "a1"; var r = relay.Call(work);
+                            Assert(!Wire.Flag(r, "ok") && Wire.Text(r, "error") == ScreenHost.NotActive, "refused while the person is away: " + Wire.Text(work, "type") + " " + Wire.Text(work, "action") + ": " + Wire.Text(r, "error"));
+                        }
+                        Assert(!p.HasExited && full.ClosedPids.Count == 0 && File.ReadAllText(note) == "x", "the program runs on, no window was asked to close, and the file is as it was");
+                        relay.Agent.Away = delegate { return null; };
+                        var back = relay.Call(Wire.Map("type", "programs", "action", "list", "rules_tag", "a1"));
+                        Assert(Wire.Flag(back, "ok"), "it works again when they are back: " + Wire.Text(back, "error"));
+                        if (session != 0) { // a program in session 0 is never closed
+                            back = relay.Call(Wire.Map("type", "programs", "action", "close", "pid", p.Id, "force", true, "rules_tag", "a1"));
+                            Assert(Wire.Flag(back, "ok") && p.WaitForExit(5000), "a close too: " + Wire.Text(back, "error"));
+                        }
+                    } finally { if (!p.HasExited) p.Kill(); }
+                }
+            }
+        } finally { gone.Helper.Close(); Scope.Current = null; }
+        Console.WriteLine("PASS an install for one account: names and access lists of this user only, no elevated token, the policy, the protected key, the growing wait, squatters, and the machine-wide scope unchanged");
+    }
+    static void CommandJobClose(IntPtr h) { Native.CloseHandle(h); }
+
+    // The whole life of a user install with real processes against the fake relay: set up, one background process, a session
+    // as the user, a crash and the restart, an update that stays, one that does not start, one the relay refuses, the
+    // policy, uninstall with the relay told, a leftover cleaned, and an install again.
+    static void UserInstallTests(string dir) {
+        string tag = Guid.NewGuid().ToString("N").Substring(0, 8), beside = Path.Combine(dir, "user-" + tag), folder = Path.Combine(beside, "SupportMCP"), hive = @"Software\SupportMcpTest-" + tag;
+        string text = folder + "|SupportMcpUserTest" + tag + "|" + hive; Directory.CreateDirectory(beside);
+        byte[] self = File.ReadAllBytes(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        var scope = TestScope(text); var me = WindowsIdentity.GetCurrent().User;
+        int firstWait = UserScope.FirstWaitMs, poll = DeviceUpdate.PollMs; Thread keeper = null; var quit = new ManualResetEvent(false);
+        Environment.SetEnvironmentVariable(UserTestVar, text); Scope.Current = scope; UserScope.FirstWaitMs = 200; DeviceUpdate.PollMs = 200;
+        Func<string> state = delegate { var st = Tray.Ask("status"); return st == null ? "" : Wire.Text(st, "state"); };
+        Func<int> pid = delegate { using (var p = scope.Agent()) return p == null ? 0 : p.Id; };
+        Func<string, string> entry = delegate(string value) {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(hive + "\\" + (value == "SupportMcpTray" ? DeviceInstall.RunKey : DeviceInstall.AppsKey))) return k == null ? null : Convert.ToString(k.GetValue(value));
+        };
+        // A new version: a copy of this exe under its own version file name, staged as the background process does.
+        // It first waits until the background process answers: at its start that one still clears what no switch took.
+        Func<string, string> stage = delegate(string version) {
+            Assert(Until(delegate { return state() == DeviceState.Active; }, 45000), "the background process answers before " + version + " is staged: " + state());
+            string file = Path.Combine(folder, UpdateSwitch.VersionFileName(version, Elevation.Nonce().Substring(0, 8))); File.WriteAllBytes(file, self);
+            var st = UpdateState.TryLoad(folder); st.StagedFile = file; st.StagedVersion = version; st.StagedSha = Sha(self); st.StagedSize = self.Length; st.Save(folder);
+            return file;
+        };
+        try {
+            using (var relay = new FakeDevice()) {
+                relay.PairBody = Wire.Json().Serialize(Wire.Map("protocol", 1, "status", "active", "workspace", "default", "device_id", "d", "key", "smd1.default.id.secret"));
+                relay.Body = HelloWith("any", "limited", null, null);
+                var footer = Wire.Map("kind", "device", "origin", relay.Origin);
+                Func<int> install = delegate { return DeviceInstall.Install(WithFooter(self, relay.Origin), footer, DeviceSetup.DecodeAnswers(DeviceSetup.EncodeAnswers("My PC", "any", "limited", "ABCDE-FGH23"))); };
+                Assert(!scope.Installed() && install() == DeviceSetup.Active, "the install finishes with no elevated step");
+                string old = Path.Combine(folder, "support.exe");
+                var pair = Wire.Json().Deserialize<Dictionary<string, object>>(Wire.Text(relay.Device("/device/pair")[0], "body"));
+                Assert(Wire.Text(pair, "control") == "limited" && Wire.Text(pair, "os").EndsWith(DeviceSetup.OnlyUserSuffix, StringComparison.Ordinal) && Wire.Text(pair, "os").Length <= 100, "it pairs as limited, and the os says it is for this user only: " + Wire.Text(pair, "os"));
+                var want = new List<string>(); foreach (var who in new SecurityIdentifier[] { me, FullAcl.SystemSid, FullAcl.AdminsSid }) { string rule = who.Value + " Allow " + NoSync(FileSystemRights.FullControl); if (!want.Contains(rule)) want.Add(rule); } want.Sort(StringComparer.Ordinal);
+                Assert(AclOf(Directory.GetAccessControl(folder)) == string.Join(";", want.ToArray()) && AclOf(File.GetAccessControl(old)) == string.Join(";", want.ToArray()), "the folder and the exe admit this user, SYSTEM and Administrators: " + AclOf(Directory.GetAccessControl(folder)));
+                string json = File.ReadAllText(Path.Combine(folder, "device.json"));
+                Assert(!json.Contains("smd1") && scope.ReadKey(ReadJson(Path.Combine(folder, "device.json"))) == "smd1.default.id.secret", "device.json holds the key protected only");
+                Assert(entry("SupportMcpTray") == "\"" + old + "\" --tray --user" && entry("UninstallString") == "\"" + old + "\" --uninstall --user" && entry("DisplayVersion") == Wire.Version, "the HKCU startup value and Apps entry: " + entry("SupportMcpTray"));
+                Assert(scope.Installed() && UpdateSwitch.Same(scope.InstalledExe(), old), "installed, and the installed exe is support.exe");
+                int first = pid(); Assert(first != 0 && first != Process.GetCurrentProcess().Id, "the background process runs");
+                Assert(Until(delegate { return state() == DeviceState.Active; }, 15000), "the tray's pipe answers: " + state());
+                Assert(Until(delegate { return relay.Device("/device/hello").Count > 0; }, 10000) && Wire.Text(relay.Device("/device/hello")[0], "auth") == "Bearer smd1.default.id.secret", "it checks in with the key it opened itself");
+                Assert(install() == DeviceSetup.AlreadySetUp && pid() == first && relay.Device("/device/pair").Count == 1, "a second install changes nothing");
+                using (var second = Process.Start(new ProcessStartInfo(old, "--user-agent") { UseShellExecute = false, CreateNoWindow = true })) Assert(second.WaitForExit(20000) && second.ExitCode == DeviceSetup.AlreadySetUp && pid() == first, "a second background process ends itself");
+
+                // The relay offers full control: a user install stays limited.
+                relay.Body = HelloWith("any", "full", null, null); int hellos = relay.Device("/device/hello").Count;
+                Assert(Until(delegate { Tray.Ask("refresh"); return relay.Device("/device/hello").Count > hellos; }, 45000) && Wire.Text(Tray.Ask("status"), "control") == "limited", "a check-in never raises it to full control");
+
+                // A session, in the background process itself: as this user, limited, with the app's own folder out of reach, ended
+                // from the tray. It needs a signed-in Windows session; in session 0 the PC says that nobody is there.
+                string id = Hex64();
+                relay.Body = HelloWith("any", "limited", Pointer(id, false), null); Assert(Until(delegate { Tray.Ask("refresh"); return AgentFor(relay, "hello", id).Count + AgentFor(relay, "decline", id).Count > 0; }, 45000), "the session reaches the PC");
+                if (scope.Target().Kind != DeviceService.Target.Console) {
+                    Assert(AgentFor(relay, "decline", id).Count == 1 && Wire.Text(Body(AgentFor(relay, "decline", id)[0]), "reason") == "nobody", "nobody is signed in: declined");
+                    Console.WriteLine("SKIP the session of a user install: this Windows session is not a signed-in, active one");
+                } else {
+                    var hello = Body(AgentFor(relay, "hello", id)[0]);
+                    Assert(Wire.Text(hello, "control") == "normal" && !Wire.Flag(hello, "elevated") && Wire.Text(hello, "user") == Environment.UserName, "the session is this user's, without full control");
+                    var r = relay.AgentResult(relay.AgentQueue(Wire.Map("type", "run", "command", "[Console]::Write([Environment]::UserName)", "timeout_s", 60)), 90);
+                    Assert(Wire.Flag(r, "ok") && Decode(r, "stdout_b64") == Environment.UserName, "run runs as the user: " + Wire.Text(r, "error"));
+                    r = relay.AgentResult(relay.AgentQueue(Wire.Map("type", "run", "command", "whoami", "as", "system", "timeout_s", 30)), 90);
+                    Assert(!Wire.Flag(r, "ok") && Wire.Text(r, "error").Contains("needs full control"), "as: system is refused");
+                    r = relay.AgentResult(relay.AgentQueue(Wire.Map("type", "control")), 90); Assert(!Wire.Flag(r, "ok"), "it never takes full control");
+                    string note = Path.Combine(beside, "note.txt");
+                    r = relay.AgentResult(relay.AgentQueue(Wire.Map("type", "put_file", "path", note, "data_b64", Convert.ToBase64String(Encoding.UTF8.GetBytes("put")))), 90); Assert(Wire.Flag(r, "ok") && File.ReadAllText(note) == "put", "a file is written: " + Wire.Text(r, "error"));
+                    r = relay.AgentResult(relay.AgentQueue(Wire.Map("type", "get_file", "path", Path.Combine(folder, "device.json"), "length", 100)), 90); Assert(!Wire.Flag(r, "ok") && Wire.Text(r, "error").StartsWith("protected_folder", StringComparison.Ordinal), "the app's own folder is refused: " + Wire.Text(r, "error"));
+                    var st = Tray.Ask("end_session"); Assert(st != null, "the tray may end it");
+                    Assert(Until(delegate { return AgentFor(relay, "end", id).Count == 1; }, 15000) && Wire.Text(Body(AgentFor(relay, "end", id)[0]), "reason") == "owner", "End session ends it, by the person here");
+                }
+                relay.Body = HelloWith("any", "limited", null, null);
+
+                // The next start clears what a cut-off session left.
+                string cutOff = Path.Combine(folder, "remote-support-0123"); Directory.CreateDirectory(cutOff); File.WriteAllText(Path.Combine(cutOff, "command.ps1"), "x");
+
+                // The tray's watch: a background process that is killed comes back, after a wait that grows.
+                var watching = new ManualResetEvent(false);
+                keeper = new Thread(delegate() { scope.Keep(quit, delegate { watching.Set(); }); }); keeper.IsBackground = true; keeper.Start();
+                Assert(watching.WaitOne(20000), "the tray sees the background process"); long lastGap = 0;
+                for (int i = 0; i < 3; i++) {
+                    int was = pid(); using (var p = Process.GetProcessById(was)) { p.Kill(); p.WaitForExit(5000); }
+                    var gap = Stopwatch.StartNew();
+                    Assert(Until(delegate { int now = pid(); return now != 0 && now != was; }, 20000), "a killed background process comes back: " + i);
+                    Assert(gap.ElapsedMilliseconds >= UserScope.NextWait(i), "not before its wait: " + gap.ElapsedMilliseconds); lastGap = gap.ElapsedMilliseconds;
+                }
+                Assert(lastGap >= 800, "the wait grew: " + lastGap);
+                Assert(Until(delegate { return !Directory.Exists(cutOff); }, 10000), "a private command folder left behind is gone after a start");
+
+                // An update that stays: the switch and the trial with real processes, while the tray watches. The entries move at the commit.
+                relay.Body = HelloWith("any", "limited", null, null);
+                string good = stage("99.0.0"); int before = pid();
+                int switched = DeviceUpdate.Switch(old, good, folder); Assert(switched == UpdateSwitch.Ok, "the new version answers a check-in and stays: " + switched);
+                var after = UpdateState.Load(folder);
+                Assert(!after.InTrial && UpdateSwitch.Same(after.Previous, old) && after.Failed.Count == 0 && UpdateSwitch.Same(scope.InstalledExe(), good), "the trial is committed");
+                Assert(entry("SupportMcpTray") == "\"" + good + "\" --tray --user" && entry("UninstallString") == "\"" + good + "\" --uninstall --user" && entry("DisplayVersion") == "99.0.0", "the HKCU entries name the new version");
+                Assert(pid() != 0 && pid() != before && RunsFile(pid(), good), "the new version runs");
+
+                // One that ends at its start: rolled back well before its deadline, never tried again, and the entries never left the old one.
+                string bad = stage("99.0.1"); File.WriteAllText(Path.Combine(beside, "crash.txt"), Path.GetFileName(bad));
+                var clock = Stopwatch.StartNew(); int code = DeviceUpdate.Switch(good, bad, folder);
+                after = UpdateState.Load(folder);
+                Assert(clock.ElapsedMilliseconds < 60000 && !after.InTrial && after.Failed.Contains("99.0.1") && UpdateSwitch.Same(scope.InstalledExe(), good) && entry("SupportMcpTray").Contains(Path.GetFileName(good)) && entry("UninstallString").Contains(Path.GetFileName(good)), "a version that does not start goes back at once: " + code + " after " + clock.ElapsedMilliseconds + " ms");
+                Assert(Until(delegate { int now = pid(); return now != 0 && RunsFile(now, good); }, 20000), "and the old one runs");
+
+                // A trial a sign-out cut short: the entries still name the old version, the open trial names the new one, which cannot
+                // start. The next sign-in's tray starts it, sees it end, and runs the old version's rollback.
+                quit.Set(); Assert(keeper.Join(10000), "the tray's watch ends"); quit.Reset(); scope.Stop();
+                Assert(pid() == 0, "a stop ends the background process");
+                // One that cannot read its record ends itself, so the tray tries again instead of waiting for it.
+                string record = Path.Combine(folder, "device.json"); File.Move(record, record + ".aside");
+                using (var blind = Process.Start(new ProcessStartInfo(good, "--user-agent") { UseShellExecute = false, CreateNoWindow = true })) Assert(blind.WaitForExit(30000) && blind.ExitCode == DeviceSetup.Refused, "a background process without its record ends");
+                File.Move(record + ".aside", record);
+                var cut = UpdateState.TryLoad(folder); cut.Failed.Clear(); cut.Phase = UpdateState.Trial; cut.From = good; cut.FromVersion = "99.0.0"; cut.To = bad; cut.Version = "99.0.1"; cut.Deadline = Client.UnixNow() + 240000; cut.Save(folder);
+                File.WriteAllBytes(bad, self);
+                Assert(UpdateSwitch.Same(scope.InstalledExe(), bad) && entry("SupportMcpTray").Contains(Path.GetFileName(good)), "the trial's version is started by the old tray");
+                keeper = new Thread(delegate() { scope.Keep(quit, delegate { }); }); keeper.IsBackground = true; keeper.Start();
+                Assert(Until(delegate { int now = pid(); return now != 0 && RunsFile(now, good); }, 40000) && UpdateState.Load(folder).Failed.Contains("99.0.1") && !UpdateState.Load(folder).InTrial, "the tray undoes a version that cannot start after a restart");
+                File.Delete(Path.Combine(beside, "crash.txt"));
+
+                // One the relay refuses: the new version itself starts the old one's rollback.
+                string refused = stage("99.0.2"); relay.Status = 426; relay.Body = Wire.Json().Serialize(Wire.Map("protocol", 1, "error", Wire.Map("code", "protocol_unsupported", "message", "x")));
+                code = DeviceUpdate.Switch(good, refused, folder);
+                Assert(Until(delegate { return !UpdateState.Load(folder).InTrial; }, 60000), "the refused trial ends: " + code); after = UpdateState.Load(folder);
+                Assert(after.Failed.Contains("99.0.2") && UpdateSwitch.Same(scope.InstalledExe(), good), "a version the relay refuses goes back: " + code);
+                relay.Status = 200; relay.Body = HelloWith("any", "limited", null, null);
+                Assert(Until(delegate { int now = pid(); return now != 0 && RunsFile(now, good); }, 20000), "and the old one runs again");
+                Assert(Until(delegate { return (UpdateState.ReadShared(Path.Combine(folder, "history.json")) ?? "").Contains("99.0.2"); }, 10000), "the history says so");
+
+                // The organization's policy: the tray is told, no check-in goes out, and lifting it brings everything back.
+                // Its first check-in may still have met the 426, whose next try is six hours away: ask again.
+                Assert(Until(delegate { Tray.Ask("refresh"); return state() == DeviceState.Active; }, 30000), "active before the policy: " + state());
+                relay.Body = HelloWith("ask", "limited", null, null);
+                Assert(Until(delegate { Tray.Ask("refresh"); return Wire.Text(Tray.Ask("status") ?? new Dictionary<string, object>(), "access") == "ask"; }, 45000), "it asks first, so any time could be turned on");
+                File.WriteAllText(Path.Combine(beside, "policy.txt"), "1");
+                Assert(Until(delegate { return state() == DeviceState.Forbidden; }, 45000), "the policy shows in the tray: " + state());
+                int sent = relay.Device("/device/hello").Count; Tray.Ask("refresh"); Tray.Ask("allow_any_time");
+                Assert(state() == DeviceState.Forbidden && relay.Device("/device/hello").Count == sent && pid() != 0, "no check-in goes out while the policy forbids it, and the process stays to say so");
+                File.Delete(Path.Combine(beside, "policy.txt"));
+                Assert(Until(delegate { return state() == DeviceState.Active && relay.Device("/device/hello").Count > sent; }, 45000), "without the policy it goes on by itself");
+                // Turned on now, it sends the first and only update: the one asked for under the policy never went out.
+                Assert(relay.Device("/device/update").Count == 0, "any time cannot be turned on under the policy"); Tray.Ask("allow_any_time");
+                Assert(Until(delegate { return relay.Device("/device/update").Count > 0; }, 20000) && relay.Device("/device/update").Count == 1, "without the policy it can");
+
+                // Uninstall, with no administrator: the relay is told, and nothing stays.
+                Assert(DeviceUninstall.RemoveForUser() == DeviceUninstall.Removed, "the uninstall reaches the relay");
+                Assert(relay.Device("/device/leave").Count == 1 && Wire.Text(relay.Device("/device/leave")[0], "auth") == "Bearer smd1.default.id.secret", "it leaves with the PC's key");
+                Assert(pid() == 0 && !Directory.Exists(folder) && entry("SupportMcpTray") == "" && entry("UninstallString") == null && !scope.Installed(), "no process, folder, startup value or Apps entry stays");
+                Assert(Directory.GetDirectories(beside, "SupportMCP.removed-*").Length == 0, "and nothing is set aside");
+                quit.Set(); Assert(keeper.Join(10000), "the watch ends"); keeper = null;
+                Assert(pid() == 0 && !Directory.Exists(folder), "the tray's watch started nothing after it");
+
+                // A leftover of an install cut short: a folder, a running process and no Apps entry. The next install cleans it.
+                Assert(install() == DeviceSetup.Active, "an install after an uninstall works"); int stray = pid();
+                DeviceInstall.RemoveRegistry(); Assert(!scope.Installed() && stray != 0, "a leftover: the process and the folder, no entry");
+                Assert(install() == DeviceSetup.Active && pid() != stray && pid() != 0 && relay.Device("/device/leave").Count == 2, "the leftover is ended, its PC leaves the relay, and the new install runs");
+                // With no relay to reach, everything still goes from the PC, and the window says that the team must remove it.
+                relay.Refuse = true;
+                try { Assert(DeviceUninstall.RemoveForUser() == DeviceUninstall.Unreachable && pid() == 0 && !Directory.Exists(folder) && entry("UninstallString") == null, "an uninstall without the relay removes everything and says so"); } finally { relay.Refuse = false; }
+                // The exe cannot start (as when AppLocker blocks it): rolled back, the relay told, nothing left.
+                File.WriteAllText(Path.Combine(beside, "crash.txt"), "support.exe");
+                Assert(install() == DeviceSetup.NotStarted && !Directory.Exists(folder) && entry("UninstallString") == null && relay.Device("/device/leave").Count == 3, "an exe that does not run leaves nothing, and the relay forgets the PC: " + relay.Device("/device/leave").Count);
+            }
+        } finally {
+            quit.Set(); if (keeper != null) keeper.Join(10000);
+            scope.Stop(); foreach (var p in Process.GetProcesses()) { try { if (UpdateSwitch.InFolder(p.MainModule.FileName, folder)) p.Kill(); } catch (Exception) { } p.Dispose(); } // after a failure: a watcher of an open trial
+            UserScope.FirstWaitMs = firstWait; DeviceUpdate.PollMs = poll; Scope.Current = null; Environment.SetEnvironmentVariable(UserTestVar, null);
+            try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(hive, false); } catch (Exception) { }
+        }
+        Console.WriteLine("PASS an install for one account from set up to uninstall: no elevation, HKCU and its own folder only, one background process, restarts with a growing wait, updates that stay, fail to start or are refused, the policy, a leftover, and an exe that cannot run");
+    }
+    static bool RunsFile(int pid, string file) { try { using (var p = Process.GetProcessById(pid)) return UpdateSwitch.Same(p.MainModule.FileName, file); } catch (Exception) { return false; } }
 
     // The real service-control calls the switch and rollback make, on a throwaway demand-start service that is never
     // started: the command line (Scm.SetBinary, read back with Scm.ImagePath, quoting included) and the failure actions
@@ -2889,6 +3242,7 @@ public static class AppTests {
         Assert(SupportWindow.EndedText("00:12:30", "") == "Session ended after 00:12:30. Support can no longer reach this PC.", "a one-off link cannot be used again");
         Assert(SupportWindow.EndedText("00:12:30", "any") == "Session ended after 00:12:30. Your support team can connect again later.", "an any-time PC can be reached again");
         Assert(SupportWindow.EndedText("00:12:30", "ask") == "Session ended after 00:12:30. Your support team will ask you before connecting again.", "an ask-first PC says it will be asked");
+        Assert(SupportWindow.EndedText("00:12:30", DeviceState.Forbidden) == "Session ended after 00:12:30. Your organization does not allow this on this PC.", "a session the policy ended says so, and promises no other");
         Assert(SupportWindow.EndedText("00:12:30", "ask").IndexOf("no longer reach", StringComparison.Ordinal) < 0 && SupportWindow.EndedText("00:12:30", "any").IndexOf("no longer reach", StringComparison.Ordinal) < 0, "a saved PC never says support can no longer reach it");
         Assert(TrayText.SessionLine("tech@example.com") == "Connected: tech@example.com" && TrayText.EndSession == "End session", "who is connected, and End session");
         foreach (bool on in new bool[] { false, true })
@@ -3892,6 +4246,7 @@ public static class AppTests {
             Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, "--sleep 120000") { UseShellExecute = false, CreateNoWindow = true }).Dispose();
             return 0;
         }
+        if (args.Length > 0 && Environment.GetEnvironmentVariable(UserTestVar) != null && (args[0] == "--user-agent" || args[args.Length - 1] == "--user")) return UserRole(args);
         if (args.Length == 2 && args[0] == "--settle") { Thread.Sleep(250); File.WriteAllText(args[1], "done"); return 0; }
         string dir = Path.Combine(Path.GetTempPath(), "support-mcp-native-test-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
         try {
@@ -4068,6 +4423,8 @@ public static class AppTests {
             UpdateServiceTests(dir);
             UpdateTrialTests(dir);
             UninstallUpdateTests(dir);
+            UserScopeTests(dir);
+            UserInstallTests(dir);
             ScmCallTests();
             OwnerCheckTests(dir);
             ControlTests(dir);

@@ -91,6 +91,21 @@ test('a technician code pairs a PC; it checks in, changes its own settings, and 
   assert.deepEqual((await w.team.readAudit('default', { limit: 500 })).rows.map((r) => r.kind).slice(2), ['pairing_code_created', 'device_paired', 'device_changed', 'device_left']);
 });
 
+test('a PC installed for one Windows account says so in os, and the team reads it as sent, up to 100 characters', async () => {
+  const w = await wire();
+  const os = `${'Windows 11 Pro for Workstations '.repeat(4).slice(0, 83)} (this user only)`;
+  assert.equal(os.length, 100, 'the app cuts the front, so the suffix always fits');
+  const paired = await w.send('pair', { protocol: 1, code: await w.code(), name: 'My laptop', access: 'any', control: 'limited', os, machine: 'LAP-1', app_version: VERSION });
+  assert.equal(paired.status, 201, paired.text);
+  const stored = async () => (await w.devs.listDevices('default', {})).devices.map((d) => [d.os, d.control]);
+  assert.deepEqual(await stored(), [[os, 'limited']]);
+  w.db.sqlite.exec('UPDATE devices SET last_seen = last_seen - 120000');
+  const short = 'Windows 11 Pro 25H2 (build 26200) (this user only)';
+  const hello = await w.send('hello', { protocol: 1, os: short, machine: 'LAP-1', app_version: VERSION }, { headers: w.bearer(paired.body.key) });
+  assert.deepEqual([hello.status, hello.body.device.control], [200, 'limited']);
+  assert.deepEqual(await stored(), [[short, 'limited']]);
+});
+
 test('a PC that sends owner_contact to pair or update gets 400 bad_request, and nothing is written', async () => {
   const w = await wire();
   const code = await w.code();

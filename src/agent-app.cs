@@ -1,7 +1,8 @@
 // .NET Framework 4 client for Windows 7 to 11. One exe with several roles, chosen by the first argument:
 // none (the customer's app), --elevate-install, --service, --helper and --window (full control, see FullInstall),
 // and for a saved PC the setup wizard, --device-install, --device-service, --tray, --uninstall, --device-remove,
-// --device-update, --device-update-rollback and --device-ask (DeviceSetup to DeviceUninstall).
+// --device-update, --device-update-rollback and --device-ask (DeviceSetup to DeviceUninstall). An install for one
+// Windows account only runs --user-agent in place of the service, and its other roles end with --user (UserScope).
 // Normal mode runs screen control (capture, input, UI Automation) in the user's own process; full control runs
 // it in a SYSTEM helper on the user's console session, so it reaches the secure desktop too.
 // The compiler names a helper class with a random GUID for a constant primitive
@@ -44,9 +45,9 @@ using Shapes = System.Windows.Shapes;
 // Fully qualified, so no System.Reflection using brings new type names into scope.
 [assembly: System.Reflection.AssemblyTitle("Support-MCP")]
 [assembly: System.Reflection.AssemblyProduct("Support-MCP")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.2.0")]
 
 namespace SupportMcp {
     public static class SupportAccess {
@@ -106,7 +107,7 @@ namespace SupportMcp {
     public static class Wire {
         public const string Footer = "SUPPORTMCPCFG1";
         // The release version, sent in the hello. The hello's "agent" field stays the protocol generation.
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
         public static Dictionary<string, object> Map(params object[] pairs) {
             var d = new Dictionary<string, object>();
             for (int i = 0; i < pairs.Length; i += 2) d[(string)pairs[i]] = pairs[i + 1];
@@ -528,6 +529,8 @@ namespace SupportMcp {
         [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
         [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
         [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+        // Windows is signing this session out or shutting down (SM_SHUTTINGDOWN).
+        public static bool SigningOut() { return GetSystemMetrics(0x2000) != 0; }
         [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint count, In[] inputs, int size);
         [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
         [StructLayout(LayoutKind.Sequential)] public struct LastInput { public uint Size, Time; }
@@ -756,6 +759,7 @@ namespace SupportMcp {
     public sealed class Screen : IDisposable {
         public const string PauseText = "customer is using the PC; try again in a few seconds";
         public const string NoFull = "this needs full control";
+        public const string Unreachable = "cannot reach the screen; Windows may be locked or showing a security prompt";
         // The only error text type_secret ever returns. Nothing about the secret or the target can leak through it.
         public const string SecretFailed = "type_secret failed";
         // Least time between two typed characters. Windows 11 Notepad reads the character of a Unicode key event late,
@@ -1248,7 +1252,7 @@ namespace SupportMcp {
                 if (Array.IndexOf(new string[] { "screenshot", "zoom", "wait", "ui_tree", "ui_act", "click", "move", "drag", "scroll", "type", "type_secret", "key" }, name) < 0) throw new ScreenError("unknown screen action");
                 var r = Wire.Map("ok", true);
                 if (name == "wait") stop.WaitOne((int)(Seconds(a) * 1000));
-                else if (desktop != "default" && !(Full && desktop == "secure")) throw new ScreenError(Full ? "cannot reach the screen right now" : "cannot reach the screen; Windows may be locked or showing a security prompt");
+                else if (desktop != "default" && !(Full && desktop == "secure")) throw new ScreenError(Full ? "cannot reach the screen right now" : Unreachable);
                 // ui_tree reads the display of the foreground window and ui_act answers with the display of its ui_tree, so refs and pixels agree.
                 View v = name == "wait" && !Wire.Flag(a, "screenshot") ? null : name == "ui_tree" ? ForegroundView() : name == "ui_act" ? GetViewOrPrimary(treeDisplay) : GetView(a);
                 bool input = name == "click" || name == "move" || name == "drag" || name == "scroll" || name == "type" || name == "type_secret" || name == "key" || name == "ui_act";
@@ -1331,6 +1335,8 @@ namespace SupportMcp {
         // Full control (the service) when set. In normal mode CanElevate adds the "full" cap, and RequestFull runs
         // request_full_control; it returns null when the service took over, and then this client sends nothing more.
         public IFullControl Full;
+        // Why nothing at all may run right now, or null: a user install while the person is away (ScreenHost.Away).
+        public Func<string> Away;
         public bool CanElevate;
         public Func<Dictionary<string, object>> RequestFull;
         public string WorkRoot; // where the temporary command folder goes; the user's Temp folder when null
@@ -1477,6 +1483,9 @@ namespace SupportMcp {
                 var ruled = Full as IRuled;
                 string refusal = Rules.Check(ruled, Full != null && Full.Limited, frame, stop);
                 if (refusal != null) return Wire.Map("ok", false, "error", refusal);
+                // The one gate for every kind of work: commands, files, the screen and programs.
+                string away = Away == null ? null : Away();
+                if (away != null) return Wire.Map("ok", false, "error", away);
                 if (type == "power") return PowerAction.Start(frame, ServerOffsetMs);
                 if (type == "programs") return Programs.Run(frame, ruled, Full.Limited, work, stop);
                 if (type == "screen" || type == "control") {
@@ -1500,7 +1509,8 @@ namespace SupportMcp {
                         if (Full != null && runAs != "system") token = Full.UserToken(out cwd);
                         File.WriteAllText(file, prefix + Wire.Text(frame, "command"), new UTF8Encoding(true));
                         // The work folder is SYSTEM's own. The user the command runs as may read this one script, not change it.
-                        if (token != IntPtr.Zero) using (var identity = new WindowsIdentity(token)) File.SetAccessControl(file, FullAcl.Script(identity.User));
+                        // In a user install the folder is that user's already, and a narrower list would keep a cut-off script from being removed.
+                        if (token != IntPtr.Zero && !Scope.Current.IsUser) using (var identity = new WindowsIdentity(token)) File.SetAccessControl(file, FullAcl.Script(identity.User));
                         using (var job = new CommandJob()) return job.Run(file, cwd, (int)Math.Max(1, Math.Min(600, Wire.Number(frame, "timeout_s"))), stop, token);
                     } finally { if (token != IntPtr.Zero) Win.CloseHandle(token); try { File.Delete(file); } catch (Exception) { } }
                 }
@@ -2229,8 +2239,9 @@ namespace SupportMcp {
             }
             return null;
         }
-        // The Support app's own names: its install folder's name, its service and its tray's Run value.
-        static readonly string[] AppWords = new string[] { "supportmcp", "supportmcpdevice", "supportmcptray" };
+        // The Support app's own names: its install folder's name, its service, its tray's Run value, and the start of the
+        // names an install for one account uses.
+        static readonly string[] AppWords = new string[] { "supportmcp", "supportmcpdevice", "supportmcptray", "supportmcpuser" };
         static string UseTool(string action) {
             string what = "", tool = "";
             if (action == "restart") { what = "restarts the PC"; tool = "restart_pc"; }
@@ -3054,6 +3065,8 @@ namespace SupportMcp {
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle h, out FileInfo info);
 
         public static int ElevationType(IntPtr token) { int v, n; return GetTokenInformation(token, 18, out v, 4, out n) ? v : 1; }
+        // TokenElevation: this process runs with a full administrator token.
+        public static bool Elevated() { int v, n; using (var me = WindowsIdentity.GetCurrent()) return GetTokenInformation(me.Token, 20, out v, 4, out n) && v != 0; }
         public static bool ExitCode(IntPtr process, out uint code) { return GetExitCodeProcess(process, out code); }
         [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr info, out int count);
         [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
@@ -3067,6 +3080,31 @@ namespace SupportMcp {
                 for (int i = 0; i < n; i++) { var w = (WtsSession)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + (long)i * size), typeof(WtsSession)); if (w.State == 0) list.Add(w.Id); }
             } finally { WTSFreeMemory(info); }
             return list;
+        }
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool WTSQuerySessionInformation(IntPtr server, int session, int kind, out IntPtr text, out int bytes);
+        // A text about a session: 5 is its user's name, 7 the domain. "" when Windows does not say.
+        public static string SessionText(int session, int kind) {
+            IntPtr text; int bytes;
+            if (!WTSQuerySessionInformation(IntPtr.Zero, session, kind, out text, out bytes)) return "";
+            try { return Marshal.PtrToStringUni(text) ?? ""; } finally { WTSFreeMemory(text); }
+        }
+        // True when pid runs as this user. A process that cannot be looked at is not.
+        public static bool RunsAs(uint pid, SecurityIdentifier user) {
+            IntPtr process = Win.OpenProcess(0x1000, false, pid), token = IntPtr.Zero;
+            if (process == IntPtr.Zero) return false;
+            try {
+                if (user == null || !OpenProcessToken(process, 8, out token)) return false;
+                using (var id = new WindowsIdentity(token)) return user.Equals(id.User);
+            } catch (Exception) { return false; } finally { if (token != IntPtr.Zero) CloseHandle(token); CloseHandle(process); }
+        }
+        [DllImport("kernel32.dll")] static extern uint SetErrorMode(uint mode);
+        // No "has stopped working" window for this process and what it starts: it would keep a crashed process alive.
+        public static void QuietErrors() { SetErrorMode(3); }
+        // A copy of this process's own token as a primary token, for the children of a user install (UserScope), or zero.
+        public static IntPtr OwnToken() {
+            IntPtr own, dup;
+            if (!OpenProcessToken(GetCurrentProcess(), 0x02000000, out own)) return IntPtr.Zero;
+            try { return DuplicateTokenEx(own, 0x02000000, IntPtr.Zero, 2, 1, out dup) ? dup : IntPtr.Zero; } finally { CloseHandle(own); }
         }
         // The elevated half of an administrator's split token. SYSTEM, which holds SeTcbPrivilege, gets a primary token.
         public static IntPtr Linked(IntPtr token) { IntPtr v; int n; return GetTokenInformation(token, 19, out v, IntPtr.Size, out n) ? v : IntPtr.Zero; }
@@ -3359,13 +3397,14 @@ namespace SupportMcp {
     // Issue #22: any signed-in user may create a Global mutex or event before we do, with an access list of their own,
     // and Windows then opens theirs and ignores the security we ask for. So a named object that already exists is
     // trusted only when its owner is SYSTEM or BUILTIN\Administrators; an owner that cannot be read counts as hostile.
+    // An install for one account makes its objects as that user, so there (UserScope) the user is trusted too.
     public static class OwnerCheck {
         // Tests only: one more owner to trust (the test account, which creates its Local test objects itself).
         internal static SecurityIdentifier AlsoTrusted = null;
         public const string Blocked = "Another program is blocking Support. Restart the PC and try again.";
         public static bool Trusted(SecurityIdentifier owner) {
             var also = AlsoTrusted;
-            return owner != null && (owner.Equals(FullAcl.SystemSid) || owner.Equals(FullAcl.AdminsSid) || (also != null && owner.Equals(also)));
+            return owner != null && (owner.Equals(FullAcl.SystemSid) || owner.Equals(FullAcl.AdminsSid) || Scope.Current.TrustsOwner(owner) || (also != null && owner.Equals(also)));
         }
         // The owner through read, false when it cannot be read.
         public static bool Trusted(Func<ObjectSecurity> read) {
@@ -3945,7 +3984,7 @@ namespace SupportMcp {
                 if (s == 0xFFFFFFFF) return;
                 IntPtr token = tokenFor(s);
                 if (token == IntPtr.Zero) return;
-                try { job = CommandJob.KillOnClose(); var pi = Native.Launch(token, exe, "--helper " + Process.GetCurrentProcess().Id + " " + pipeBase + (limited ? " limited" : ""), limited, job); process = pi.Process; pid = pi.Id; session = s; started = now; }
+                try { job = CommandJob.KillOnClose(); var pi = Native.Launch(token, exe, Scope.Current.Args("--helper " + Process.GetCurrentProcess().Id + " " + pipeBase + (limited ? " limited" : "")), limited, job); process = pi.Process; pid = pi.Id; session = s; started = now; }
                 finally { Native.CloseHandle(token); }
                 try { string name = pipeBase + "-h" + pid; op = Connect(name + "-op"); status = Connect(name + "-st"); }
                 catch (Exception) { Kill(); }
@@ -4070,18 +4109,21 @@ namespace SupportMcp {
     // service may open and runs every screen operation on a thread that has switched to the input desktop (Default, or
     // Winlogon for UAC, the lock screen and the sign-in screen). It exits when the service goes away. limited: a saved
     // PC with limited support, run with the signed-in user's own token; it works on the Default desktop only, like
-    // normal mode, and refuses block_input.
+    // normal mode, and refuses block_input. Its pipes admit the process that hosts the session: SYSTEM, or in a user
+    // install that user (Scope.HelperAcl).
     public static class Helper {
-        const string Sddl = "D:P(A;;GA;;;SY)";
+        internal const string Sddl = "D:P(A;;GA;;;SY)";
         public static void Run(string exe, string[] args) {
             int service; if ((args.Length != 3 && args.Length != 4) || !int.TryParse(args[1], out service)) return;
-            if (!System.Text.RegularExpressions.Regex.IsMatch(args[2], @"^SupportMcp[A-Za-z0-9-]{1,64}\z") || (args.Length == 4 && args[3] != "limited")) return;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(args[2], @"^SupportMcp[A-Za-z0-9-]{1,128}\z") || (args.Length == 4 && args[3] != "limited")) return;
             bool limited = args.Length == 4;
+            if (Scope.Current.IsUser && !limited) return; // a user install never has full control
             string name = args[2] + "-h" + Process.GetCurrentProcess().Id;
             Screen.Full = !limited; if (!limited) Screen.OnShown = delegate(Func<Dictionary<string, object>> f) { return OnInputDesktop(f); };
             var screen = new Screen(); var blocker = new Blocker();
             screen.Blocked = delegate { return blocker.Active; }; screen.Step = blocker.Check;
-            NamedPipeServerStream op = Native.PipeServer(name + "-op", Sddl, 1, true), st = Native.PipeServer(name + "-st", Sddl, 1, true);
+            string acl = Scope.Current.HelperAcl;
+            NamedPipeServerStream op = Native.PipeServer(name + "-op", acl, 1, true), st = Native.PipeServer(name + "-st", acl, 1, true);
             using (new System.Threading.Timer(delegate { Environment.Exit(1); }, null, 20000, Timeout.Infinite)) { Accept(op, service); Accept(st, service); }
             var gone = new ManualResetEvent(false);
             var status = new Thread(delegate() {
@@ -4123,7 +4165,11 @@ namespace SupportMcp {
             Screen.OwnPids = pids.ToArray();
             Screen.Hide = Hiding.FromFrame(frame);
             var a = frame.ContainsKey("action") ? frame["action"] as Dictionary<string, object> : null;
-            if (blocker == null) return OnInputDesktop(delegate { screen.Rearm(); return screen.Run(frame, stop); }); // limited: Screen.Run refuses block_input
+            if (blocker == null) {
+                try { return OnInputDesktop(delegate { screen.Rearm(); return screen.Run(frame, stop); }); } // limited: Screen.Run refuses block_input
+                // The lock screen and a UAC prompt are on a desktop this user may not open. A user install says so and its helper stays.
+                catch (ScreenError) { if (!Scope.Current.IsUser) throw; return Wire.Map("ok", false, "error", Screen.Unreachable); }
+            }
             if (a != null && Wire.Text(a, "name") == "block_input") return blocker.Set(Wire.Flag(a, "on"), a.ContainsKey("minutes") ? Wire.Number(a, "minutes") : 10);
             return blocker.Invoke(delegate { return screen.Run(frame, stop); }) ?? OnInputDesktop(delegate { screen.Rearm(); return screen.Run(frame, stop); });
         }
@@ -4207,7 +4253,7 @@ namespace SupportMcp {
         readonly string pipe; Thread loop, ender; volatile bool finished, lost, ending; bool connected, linkUp = true; int busy;
         volatile bool paused, blocked; long expires; volatile string driver = "", access = "";
         public event Action Connected; public event Action<bool> LinkChanged; public event Action<int> BusyChanged; public event Action Finished;
-        public ServiceLink(string sid8) { pipe = Backstop.Name(sid8) + "-ui"; }
+        public ServiceLink(string sid8) { pipe = Scope.Current.CornerPipe(sid8); }
         public bool Paused { get { return paused; } }
         public bool Blocked { get { return blocked; } }
         public bool Lost { get { return lost; } }
@@ -4236,7 +4282,9 @@ namespace SupportMcp {
             while (!finished) {
                 try {
                     using (var c = Pipes.Client(pipe)) {
-                        c.Connect(2000); reached = true;
+                        c.Connect(2000);
+                        if (!Scope.Current.TrustsCorner(c.SafePipeHandle)) throw new UnauthorizedAccessException();
+                        reached = true;
                         while (true) { Pipes.Write(c, Wire.Map("type", ending ? "end" : "status")); if (Apply(Pipes.Read(c, 4096, UiServer.ReadMs))) { Finish(false); return; } Thread.Sleep(ending ? 300 : 500); }
                     }
                 } catch (Exception) {
@@ -4249,7 +4297,7 @@ namespace SupportMcp {
         }
         // True when the session is over. Values of the wrong type count as false or zero.
         bool Apply(Dictionary<string, object> s) {
-            object v; string a = Wire.Text(s, "access"); if (a == "ask" || a == "any") access = a; // a saved PC's session only; kept once seen, so the last words can use it
+            object v; string a = Wire.Text(s, "access"); if (a == "ask" || a == "any" || a == DeviceState.Forbidden) access = a; // a saved PC's session only; kept once seen, so the last words can use it
             if (Wire.Flag(s, "ended")) return true;
             long now = Client.UnixNow(), at = s.TryGetValue("expires_at", out v) && (v is int || v is long) ? Convert.ToInt64(v) : 0;
             Interlocked.Exchange(ref expires, at > now && at - now <= FullState.DayMs + 60000 ? at : 0);
@@ -4281,6 +4329,10 @@ namespace SupportMcp {
     // the corner window and every command run with that user's own token, and nothing works once another user is there.
     sealed class ScreenHost {
         public const string NoUser = "the person this session was started for is no longer signed in here";
+        // A user install, while its Windows session is not the active one.
+        public const string NotActive = "the person this session was started for switched users or disconnected; try again when they are back";
+        // Client.Away for a user install: NotActive while it has no token for its user (UserScope.UserToken), else null.
+        public string Away() { IntPtr here = UserIn(Session()); if (here == IntPtr.Zero) return NotActive; Native.CloseHandle(here); return null; }
         readonly string windowExe, windowId; readonly long windowDelayMs; readonly bool limited, pinned; readonly uint session;
         readonly SecurityIdentifier user; readonly Func<uint, IntPtr> queryUser;
         public readonly HelperHost Helper;
@@ -4289,6 +4341,9 @@ namespace SupportMcp {
         public int AppPid; // the one-off app that installed the service: the helper must not click it either
         public volatile bool Ended;
         readonly Stopwatch age = Stopwatch.StartNew();
+        // Set in a user install only: its corner windows end with the background process, which is all the access there is,
+        // and the next one opens its own. The service's window stays, to say that the service cannot be reached.
+        static IntPtr windowJob;
         IntPtr window; int windowPid; uint windowSession = 0xFFFFFFFF; long windowStarted = long.MinValue / 2;
         // exe runs the helper, windowExe the corner window ("--window <windowId>", windowDelayMs after the start).
         // pinned: always session, not the console. limited: user must be the one signed in. queryUser: the primary
@@ -4323,14 +4378,15 @@ namespace SupportMcp {
             try {
                 if (window != IntPtr.Zero) { Native.CloseHandle(window); window = IntPtr.Zero; }
                 windowStarted = PauseClock.Now();
-                var pi = Native.Launch(token, windowExe, "--window " + windowId, true, IntPtr.Zero);
+                if (Scope.Current.IsUser && windowJob == IntPtr.Zero) windowJob = CommandJob.KillOnClose();
+                var pi = Native.Launch(token, windowExe, Scope.Current.Args("--window " + windowId), true, windowJob);
                 window = pi.Process; windowPid = pi.Id; windowSession = s;
             } finally { Native.CloseHandle(token); }
         }
         public string UserName {
             get {
                 IntPtr token = UserIn(Session());
-                if (token == IntPtr.Zero) return "SYSTEM";
+                if (token == IntPtr.Zero) return Scope.Current.IsUser ? Environment.UserName : "SYSTEM";
                 try { using (var id = new WindowsIdentity(token)) { string n = id.Name; return n.Substring(n.LastIndexOf('\\') + 1); } } finally { Native.CloseHandle(token); }
             }
         }
@@ -4371,7 +4427,7 @@ namespace SupportMcp {
         // user's own token as Windows gave it (filtered for an administrator), never the elevated one.
         public IntPtr UserToken(out string profile) {
             uint s = Session(); IntPtr token = UserIn(s);
-            if (limited) { if (token == IntPtr.Zero) throw new ArgumentException(NoUser); profile = Native.Profile(token); return token; }
+            if (limited) { if (token == IntPtr.Zero) throw new ArgumentException(Scope.Current.IsUser ? NotActive : NoUser); profile = Native.Profile(token); return token; }
             bool signedIn = token != IntPtr.Zero;
             if (TokenChoice.Pick(false, signedIn, 0) == RunAs.Nobody) throw new ArgumentException(TokenChoice.NobodySignedIn);
             if (TokenChoice.Pick(false, true, Native.ElevationType(token)) == RunAs.ElevatedUser) {
@@ -5058,6 +5114,7 @@ namespace SupportMcp {
             string head = "Session ended after " + clock + ". ";
             if (access == "any") return head + "Your support team can connect again later.";
             if (access == "ask") return head + "Your support team will ask you before connecting again.";
+            if (access == DeviceState.Forbidden) return head + DeviceSetup.ForbiddenText; // a user install only
             return head + "Support can no longer reach this PC.";
         }
         void ShowEnded() {
@@ -5278,24 +5335,388 @@ namespace SupportMcp {
         }
     }
 
+    // ---- Saved PC: where it is installed ------------------------------------------------------------------------
+    // A saved PC is set up for the whole PC, with a LocalSystem service (this class), or for one Windows account without an
+    // administrator (UserScope). Scope holds what differs between the two: the folder, the registry entries, the names and
+    // access lists of the pipes, events and mutexes, who is trusted behind them, and how the background process is
+    // started, stopped and moved to another exe. The rest of the saved PC is the same code. A process works in one scope,
+    // set from its role before it does anything (Program.Main); only the setup wizard sets it later, by the choice made.
+    public class Scope {
+        public static readonly Scope Machine = new Scope();
+        static volatile Scope current = Machine;
+        public static Scope Current { get { return current; } set { current = value ?? Machine; } }
+
+        public virtual bool IsUser { get { return false; } }
+        // The arguments for another process of this install.
+        public virtual string Args(string args) { return args; }
+
+        // ---- the install
+        // Under %ProgramFiles%, read from HKLM (FullInstall.Root).
+        public virtual string Folder { get { return Path.Combine(FullInstall.Root, "SupportMCP"); } }
+        public virtual string InstalledExe() { return DeviceSetup.ExeOf(Scm.ImagePath(DeviceSetup.ServiceName), Folder); }
+        public virtual bool Installed() { return Scm.Status(DeviceSetup.ServiceName) != null; }
+        public virtual DirectorySecurity FolderAcl() { return DeviceInstall.LockedFolder(); }
+        public virtual FileSecurity ExeAcl() { return FullAcl.Window(); }
+        // Where the tray's startup value and the Apps entry go. The caller disposes it.
+        public virtual Microsoft.Win32.RegistryKey Hive() { return SasShare.Machine(); }
+        // The PC's key in device.json. Here the folder's access list protects it.
+        public virtual void StoreKey(Dictionary<string, object> record, string key) { record["key"] = key; }
+        public virtual string ReadKey(Dictionary<string, object> record) { return Wire.Text(record, "key"); }
+        public virtual void EndLeftovers() { }
+        public virtual void RemoveFolder(string folder) { DeviceInstall.RemoveFolderAside(folder); }
+        public virtual string Os() { return DeviceSetup.Os(); }
+        // The organization forbids this kind of install (UserScope only).
+        public virtual bool Forbidden() { return false; }
+
+        // ---- names, access lists and trust
+        public virtual string PipeName { get { return DeviceService.PipeName; } }
+        public virtual string PipeAcl { get { return DeviceService.Sddl; } }
+        public virtual bool TrustsServer(SafePipeHandle pipe) { return Pipes.ServerIsService(pipe); }
+        public virtual string CornerPipe(string id) { return Backstop.Name(id) + "-ui"; }
+        public virtual string CornerAcl { get { return UiServer.Sddl; } }
+        public virtual bool TrustsCorner(SafePipeHandle pipe) { return true; }
+        public virtual string HelperPipe(string id) { return "SupportMcpDevice-" + id; }
+        public virtual string HelperAcl { get { return Helper.Sddl; } }
+        // One more owner OwnerCheck accepts.
+        public virtual bool TrustsOwner(SecurityIdentifier owner) { return false; }
+        public virtual Mutex SetupMutex() { return DeviceInstall.SetupMutex(DeviceUpdate.LockName); }
+        public virtual string UninstallPrefix { get { return DeviceService.UninstallPrefix; } }
+        public virtual EventWaitHandleSecurity EventAcl() { return DeviceService.ServiceEventAcl(); }
+        public virtual string TrayName { get { return "SupportMcpTray"; } }
+
+        // ---- a session on this PC
+        internal virtual DeviceService.TargetChoice Target() { return DeviceService.LiveTarget(); }
+        public virtual IntPtr UserToken(uint session) { return ScreenHost.QueryUser(session); }
+
+        // ---- the background process
+        public virtual void Create(string exe) { Scm.Create(DeviceSetup.ServiceName, DeviceInstall.ServiceDisplay, DeviceInstall.ServiceDescription, DeviceInstall.ServiceBinary(exe), true); }
+        // The first start of a fresh install. Throws when it does not run.
+        public virtual void StartNew() { Scm.Start(DeviceSetup.ServiceName); }
+        public virtual void Remove() { Scm.Remove(DeviceSetup.ServiceName); }
+        public virtual void Start(bool retry) { DeviceUpdate.StartService(retry); }
+        public virtual void Stop() { Scm.StopAndWait(DeviceSetup.ServiceName, 60000); }
+        // Moves the install to the version file exe.
+        public virtual void Point(string exe, string version, string folder) { DeviceUpdate.PointService(exe, version, folder); }
+        // What happens when the background process fails: rollbackCommand during a trial, null for the normal restarts.
+        public virtual void OnFailure(string rollbackCommand) { DeviceUpdate.ServiceActions(rollbackCommand); }
+        // The trial of exe is about to be committed.
+        public virtual void Committing(string exe, string version, string folder) { }
+        // The background process is not there, and nothing else would notice (the service has its failure action).
+        public virtual bool Gone() { return false; }
+    }
+
+    // A saved PC for one Windows account, installed without an administrator: always limited support, only while that person
+    // is signed in. Everything belongs to the user: the folder under %LOCALAPPDATA%\Programs, the HKCU entries, and names that
+    // carry the user's SID and admit that user only. In place of the service, support.exe --user-agent runs in the user's own
+    // session with their own token, started and watched by the tray (Keep). It refuses an administrator's elevated token, so
+    // it never becomes a way to act with more rights than the user's normal ones, and it follows the organization's policy.
+    // Any program that runs as this user can read the key and change or stop all of this: it is as strong as the account.
+    public sealed class UserScope : Scope {
+        // The last argument of a role that works for a user install, and the background process's own role.
+        public const string Flag = "--user", AgentRole = "--user-agent";
+        // Roles that run elevated or as SYSTEM never take the flag.
+        public static bool Takes(string role) {
+            return role == "--tray" || role == "--uninstall" || role == "--window" || role == "--helper" || role == "--device-update" || role == "--device-update-rollback";
+        }
+        // hive: a prefix of the HKCU paths (the tests' own).
+        readonly SecurityIdentifier sid; readonly string folder, names, hive;
+        public UserScope() : this(null, "SupportMcpUser", "") { }
+        internal UserScope(string folder, string names, string hive) {
+            using (var me = WindowsIdentity.GetCurrent()) sid = me.User;
+            if (folder == null) {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (local.Length == 0) throw new IOException("this account has no local application data folder");
+                folder = Path.Combine(local, @"Programs\SupportMCP");
+            }
+            this.folder = folder; this.names = names + "-" + sid.Value; this.hive = hive;
+        }
+        public override bool IsUser { get { return true; } }
+        public override string Args(string args) { return args + " " + Flag; }
+
+        // ---- whether it may run here
+        public const string PolicyKey = @"SOFTWARE\Policies\SupportMCP", PolicyValue = "DisableUserInstall";
+        // The tests replace this. The 64-bit view: this is an x86 process.
+        internal static Func<object> ReadPolicy = delegate {
+            using (var hklm = SasShare.Machine()) using (var k = hklm.OpenSubKey(PolicyKey)) return k == null ? null : k.GetValue(PolicyValue);
+        };
+        public static bool Forbids(object value) { return value is int && (int)value == 1; }
+        // A policy this account may not read counts as one that forbids.
+        public override bool Forbidden() {
+            try { return Forbids(ReadPolicy()); }
+            catch (System.Security.SecurityException) { return true; } catch (UnauthorizedAccessException) { return true; } catch (Exception) { return false; }
+        }
+        // Why this process may not set up or run a user install, as an exit code of DeviceSetup, or 0. policy: count the
+        // organization's policy too (the background process stays up under it, to say so in the tray).
+        public static int Refusal(bool policy) {
+            int session = Process.GetCurrentProcess().SessionId;
+            int no = Refuse(SupportAccess.IsAdministrator() || Native.Elevated(), session, OwnSession(session));
+            return no == 0 && policy && new UserScope().Forbidden() ? DeviceSetup.Forbidden : no;
+        }
+        internal static int Refuse(bool elevated, int session, bool own) { return elevated ? DeviceSetup.RunsElevated : session == 0 || !own ? DeviceSetup.OtherAccount : 0; }
+        // The Windows session belongs to this process's user ("Run as different user" starts a process in someone else's).
+        // When Windows cannot say whose it is, it counts as this user's.
+        static bool OwnSession(int session) {
+            try {
+                string user = Native.SessionText(session, 5), domain = Native.SessionText(session, 7);
+                using (var me = WindowsIdentity.GetCurrent())
+                    return user.Length == 0 || String.Equals(me.Name, domain + "\\" + user, StringComparison.OrdinalIgnoreCase) || me.User.Equals(new NTAccount(domain, user).Translate(typeof(SecurityIdentifier)));
+            } catch (Exception) { return true; }
+        }
+
+        // ---- the install
+        public override string Folder { get { return folder; } }
+        // The exe the background process and a new tray run: the new version while its trial is open, else the one the HKCU
+        // entries name. Those move to a new version only when its trial is committed (Committing), so after a restart in the
+        // middle of a trial Windows starts the old tray, which can undo a version that does not even start.
+        public override string InstalledExe() {
+            var st = UpdateState.Load(folder);
+            if (st.Phase == UpdateState.Trial && UpdateSwitch.InFolder(st.To, folder) && UpdateSwitch.IsVersionFile(Path.GetFileName(st.To)) && File.Exists(st.To)) return st.To;
+            return DeviceSetup.ExeOf(Entry(DeviceInstall.RunKey, DeviceInstall.TrayValueName) ?? Entry(DeviceInstall.AppsKey, "UninstallString"), folder);
+        }
+        string Entry(string key, string value) {
+            try { using (var root = Hive()) using (var k = root.OpenSubKey(key)) return k == null ? null : k.GetValue(value) as string; } catch (Exception) { return null; }
+        }
+        public override bool Installed() { return Entry(DeviceInstall.AppsKey, "UninstallString") != null && File.Exists(Path.Combine(folder, "device.json")); }
+        SecurityIdentifier[] Owners() { return new SecurityIdentifier[] { sid, FullAcl.SystemSid, FullAcl.AdminsSid }; }
+        public override DirectorySecurity FolderAcl() {
+            Directory.CreateDirectory(Path.GetDirectoryName(folder)); // %LOCALAPPDATA%\Programs may not be there yet
+            var s = new DirectorySecurity(); s.SetAccessRuleProtection(true, false);
+            foreach (var who in Owners()) s.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            return s;
+        }
+        public override FileSecurity ExeAcl() {
+            var s = new FileSecurity(); s.SetAccessRuleProtection(true, false);
+            foreach (var who in Owners()) s.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl, AccessControlType.Allow));
+            return s;
+        }
+        public override Microsoft.Win32.RegistryKey Hive() {
+            var hkcu = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64);
+            if (hive.Length == 0) return hkcu;
+            using (hkcu) return hkcu.CreateSubKey(hive);
+        }
+        // DPAPI for the current user: the key is useless in a copy of the file on another PC or for another account.
+        public override void StoreKey(Dictionary<string, object> record, string key) {
+            record["key_protected"] = Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(Encoding.UTF8.GetBytes(key), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        }
+        // "" when there is none, or Windows can no longer open it (an administrator reset the account's password).
+        public override string ReadKey(Dictionary<string, object> record) {
+            try { return Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(Convert.FromBase64String(Wire.Text(record, "key_protected")), null, System.Security.Cryptography.DataProtectionScope.CurrentUser)); }
+            catch (Exception) { return ""; }
+        }
+        // What an earlier install left running, before its folder goes.
+        public override void EndLeftovers() { Stop(); DeviceUninstall.EndTrays(folder); }
+        // Only an administrator can queue a removal for the next restart. A process that just ended may hold its file for a
+        // moment, so this tries for 10 seconds, then sets the folder aside (a new install is never blocked) and leaves the
+        // rest to a detached cmd. Folders set aside earlier go too.
+        public override void RemoveFolder(string folder) {
+            string aside = folder + ".removed-";
+            try { foreach (string old in Directory.GetDirectories(Path.GetDirectoryName(folder), Path.GetFileName(aside) + "*")) try { Native.DeleteTree(old); } catch (Exception) { } } catch (Exception) { }
+            var clock = Stopwatch.StartNew();
+            while (Directory.Exists(folder)) {
+                try { Native.DeleteTree(folder); } catch (Exception) { }
+                if (clock.ElapsedMilliseconds > 10000) break;
+                if (Directory.Exists(folder)) Thread.Sleep(250);
+            }
+            if (!Directory.Exists(folder)) return;
+            aside += Guid.NewGuid().ToString("N");
+            try { Directory.Move(folder, aside); } catch (Exception) { aside = folder; }
+            FullInstall.RemoveLater(new List<string>(), aside);
+        }
+        public override string Os() { return DeviceSetup.OnlyUserOs(DeviceSetup.Os()); }
+
+        // ---- names, access lists and trust: this user only
+        string OnlyMe { get { return "D:P(A;;GA;;;" + sid.Value + ")"; } }
+        public override string PipeName { get { return names + "-ui"; } }
+        public override string PipeAcl { get { return OnlyMe; } }
+        // Any account may take a pipe's name first, so the tray and the wizard answer only to a process of this user.
+        public override bool TrustsServer(SafePipeHandle pipe) { uint pid; return Native.GetNamedPipeServerProcessId(pipe, out pid) && Native.RunsAs(pid, sid); }
+        public override string CornerPipe(string id) { return names + "-" + id + "-ui"; }
+        public override string CornerAcl { get { return OnlyMe; } }
+        public override bool TrustsCorner(SafePipeHandle pipe) { return TrustsServer(pipe); }
+        public override string HelperPipe(string id) { return names + "-" + id; }
+        public override string HelperAcl { get { return OnlyMe; } }
+        public override bool TrustsOwner(SecurityIdentifier owner) { return sid.Equals(owner); }
+        public override Mutex SetupMutex() { return Named("-Setup"); }
+        // A Global mutex for this user. One that exists already is used only when OwnerCheck trusts its owner; a name taken by
+        // something else, or that this account may not open, is a squatter's.
+        Mutex Named(string end) {
+            var sec = new MutexSecurity(); foreach (var who in Owners()) sec.AddAccessRule(new MutexAccessRule(who, MutexRights.FullControl, AccessControlType.Allow));
+            bool created; Mutex m; string name = "Global\\" + names + end;
+            try { m = new Mutex(false, name, out created, sec); }
+            catch (UnauthorizedAccessException) { throw new DeviceInstall.BlockedException(); } catch (WaitHandleCannotBeOpenedException) { throw new DeviceInstall.BlockedException(); }
+            if (!created && !OwnerCheck.Trusted(m, name)) { m.Dispose(); throw new DeviceInstall.BlockedException(); }
+            return m;
+        }
+        public override string UninstallPrefix { get { return "Global\\" + names + "-Uninstall-"; } }
+        public override EventWaitHandleSecurity EventAcl() {
+            var sec = new EventWaitHandleSecurity();
+            foreach (var who in Owners()) sec.AddAccessRule(new EventWaitHandleAccessRule(who, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+            return sec;
+        }
+        public override string TrayName { get { return names + "-Tray"; } }
+
+        // ---- a session on this PC: only this user's own Windows session, while it is the active one
+        internal override DeviceService.TargetChoice Target() {
+            uint mine = (uint)Process.GetCurrentProcess().SessionId;
+            return new DeviceService.TargetChoice { Kind = Native.ActiveSessions().Contains(mine) ? DeviceService.Target.Console : DeviceService.Target.Nobody, Session = mine };
+        }
+        // No token while the person has switched users or disconnected Remote Desktop: no question is asked, no session starts,
+        // and a live one refuses all work (Client.Away) until they are back. A locked session stays active.
+        public override IntPtr UserToken(uint session) { return Here(Target(), session) ? Native.OwnToken() : IntPtr.Zero; }
+        internal static bool Here(DeviceService.TargetChoice t, uint session) { return t.Kind != DeviceService.Target.Nobody && t.Session == session; }
+
+        // ---- the background process
+        // How long a start waits for it to come up, and a stop for it to end by itself. SteadyMs: a run this long starts the
+        // growing wait again. The tests shorten them.
+        internal static int UpMs = 30000, StopMs = 30000, FirstWaitMs = 2000; internal static long SteadyMs = 600000;
+        // The background process makes an event named after its process id. The event says which process it is (the tray runs
+        // the same exe), it goes when the process does, and setting it asks for a clean stop.
+        string AgentName(int pid) { return "Global\\" + names + "-Agent-" + pid.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        // This user's background process, or null. The caller disposes it.
+        internal Process Agent() {
+            Process found = null;
+            foreach (var p in Process.GetProcesses()) {
+                if (found == null) using (var e = OwnerCheck.OpenEvent(AgentName(p.Id), EventWaitHandleRights.Synchronize)) if (e != null) { found = p; continue; }
+                p.Dispose();
+            }
+            return found;
+        }
+        // --user-agent: one per user, only from the install folder, never with more rights than the user's normal ones.
+        public int RunAgent(string exe) { int no = Refusal(false); return no != 0 ? no : RunHere(exe); }
+        internal int RunHere(string exe) {
+            if (!UpdateSwitch.InFolder(exe, folder)) return DeviceSetup.Refused;
+            Native.QuietErrors();
+            try {
+                using (var one = Named("-Agent")) {
+                    bool held; try { held = one.WaitOne(1000); } catch (AbandonedMutexException) { held = true; }
+                    if (!held) return DeviceSetup.AlreadySetUp;
+                    try {
+                        using (var stop = DeviceService.OwnEvent(AgentName(Process.GetCurrentProcess().Id))) {
+                            if (stop == null) return DeviceSetup.Blocked;
+                            // A sign-out in a session cut the last run off before it removed its private command folder.
+                            foreach (string old in Directory.GetDirectories(folder, "remote-support-*")) try { Native.DeleteTree(old); } catch (Exception) { }
+                            if (!new DeviceService(exe).RunUntil(stop)) return DeviceSetup.Refused;
+                        }
+                    } finally { one.ReleaseMutex(); }
+                }
+                return 0;
+            } catch (DeviceInstall.BlockedException) { return DeviceSetup.Blocked; }
+        }
+        // Why the last start did not go, when the background process itself refused to run here: an exit code of DeviceSetup,
+        // else 0. The tray shows it, and it is never a new version's fault.
+        internal volatile int StartRefused;
+        static int OwnRefusal(int exit) { return exit == DeviceSetup.Blocked || exit == DeviceSetup.RunsElevated || exit == DeviceSetup.OtherAccount ? exit : 0; }
+        // Starts the background process from the installed exe, unless one runs, and waits until it is up.
+        internal bool StartOnce() {
+            using (var there = Agent()) if (there != null) { StartRefused = 0; return true; }
+            try {
+                using (var p = Process.Start(new ProcessStartInfo(InstalledExe(), AgentRole) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory })) {
+                    var clock = Stopwatch.StartNew(); bool ended = false;
+                    while (true) {
+                        using (var up = Agent()) if (up != null) { StartRefused = 0; return true; }
+                        if (ended) { StartRefused = OwnRefusal(p.ExitCode); return false; }
+                        if (clock.ElapsedMilliseconds > UpMs) { p.Kill(); return false; }
+                        ended = p.WaitForExit(200);
+                    }
+                }
+            } catch (Exception) { return false; } // the file is gone, or Windows refuses to run it
+        }
+        public override void Create(string exe) { }
+        // Up, and answering its status pipe: only then is a fresh install done.
+        public override void StartNew() {
+            var clock = Stopwatch.StartNew(); bool up = StartOnce();
+            while (up && Tray.Ask("status") == null) { if (clock.ElapsedMilliseconds > UpMs) up = false; else { Thread.Sleep(200); using (var p = Agent()) up = p != null; } }
+            if (!up) throw new IOException("the background process did not start");
+        }
+        public override void Remove() { Stop(); }
+        public override void Start(bool retry) {
+            var clock = Stopwatch.StartNew(); int wait = 1000;
+            while (!StartOnce() && retry && clock.ElapsedMilliseconds < DeviceUpdate.StartRetryMs) { Thread.Sleep(wait); wait = Math.Min(wait * 2, 30000); }
+        }
+        public override void Stop() {
+            try {
+                using (var p = Agent()) {
+                    if (p == null) return;
+                    using (var e = OwnerCheck.OpenEvent(AgentName(p.Id), EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify)) if (e != null) e.Set();
+                    if (!p.WaitForExit(StopMs)) { p.Kill(); p.WaitForExit(5000); }
+                }
+            } catch (Exception) { }
+        }
+        // The open trial in update.json says which exe runs, so a switch moves nothing else. A rollback writes the entries
+        // again, which still name the old exe, and a commit moves them.
+        public override void Point(string exe, string version, string folder) { var st = UpdateState.TryLoad(folder); if (st != null && st.Phase == UpdateState.RollingBack) Committing(exe, version, folder); }
+        public override void Committing(string exe, string version, string folder) { DeviceInstall.WriteRegistry(exe, version, folder, (int)((new System.IO.FileInfo(exe).Length + 1023) / 1024)); }
+        // The tray reads the open trial itself (Keep), and the switch watches the process (Gone).
+        public override void OnFailure(string rollbackCommand) { }
+        public override bool Gone() { if (Win.SigningOut()) return false; using (var p = Agent()) return p == null; }
+
+        // The wait before the next start: 2 seconds, doubling, at most 5 minutes.
+        internal static int NextWait(int failures) { return (int)Math.Min(300000L, (long)FirstWaitMs << Math.Min(failures, 20)); }
+        // The tray's watch over the background process, in place of the service manager: starts it at sign-in, waits until
+        // it ends, and starts it again after a growing wait. During a trial, one that ended is undone by the old version, like
+        // the service's failure action. It does nothing while Windows signs out or an install, uninstall or update holds the
+        // setup lock. changed: the background process came or went. Returns when quit is set.
+        internal void Keep(WaitHandle quit, Action changed) {
+            int failures = 0; bool seen = false, first = true;
+            while (true) {
+                try { if (!KeepOnce(quit, changed, ref failures, ref seen, ref first)) return; }
+                catch (Exception) { failures++; first = false; if (quit.WaitOne(NextWait(failures))) return; } // one bad pass never ends the tray
+            }
+        }
+        // One pass: wait until the process that runs ends, then the growing wait, then a start or a rollback. False: quit.
+        bool KeepOnce(WaitHandle quit, Action changed, ref int failures, ref bool seen, ref bool first) {
+            using (var p = Agent()) if (p != null) {
+                seen = true; first = false; changed();
+                var ran = Stopwatch.StartNew();
+                using (var ended = new ManualResetEvent(false)) {
+                    ended.SafeWaitHandle = new SafeWaitHandle(p.Handle, false);
+                    if (WaitHandle.WaitAny(new WaitHandle[] { quit, ended }) == 0) return false;
+                }
+                changed();
+                if (ran.ElapsedMilliseconds >= SteadyMs) failures = 0;
+            }
+            if (quit.WaitOne(first ? 0 : NextWait(failures))) return false;
+            first = false;
+            if (Win.SigningOut() || !Installed()) return true;
+            UpdateState undo = null; bool started = false;
+            var only = DeviceUpdate.Lock(0); if (only == null) return true;
+            try {
+                using (var up = Agent()) if (up != null) return true;
+                var st = UpdateState.TryLoad(folder);
+                if (seen && StartRefused == 0 && st != null && st.InTrial && File.Exists(st.From)) undo = st;
+                else if (!(started = StartOnce())) changed();
+            } finally { DeviceUpdate.Unlock(only); }
+            if (seen || !started) failures++; // the start at sign-in is no failure
+            seen = true;
+            if (undo != null)
+                using (var p = Process.Start(new ProcessStartInfo(undo.From, Args(DeviceUpdate.RollbackArgs)) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory }))
+                    while (!p.WaitForExit(1000)) if (quit.WaitOne(0)) return false;
+            return true;
+        }
+    }
+
     // ---- Saved PC: setup --------------------------------------------------------------------------------------
     // The rules of the setup wizard, kept apart from its window so the native tests can check them. The wizard runs
     // as the signed-in user and never holds a key. It hands its answers to the elevated install step as one argument
-    // (base64url JSON) and reads the outcome from that step's exit code; no file passes between the two.
+    // (base64url JSON) and reads the outcome from that step's exit code; no file passes between the two. An install for
+    // one Windows account needs no elevation, so the wizard runs that one itself (DeviceInstall.InstallForUser).
     public static class DeviceSetup {
         public const string ServiceName = "SupportMcpDevice";
         // The elevated step's exit codes.
         // Blocked: someone else created the setup mutex first (issue #22).
         public const int Active = 0, Pending = 10, CodeInvalid = 20, Network = 21, Refused = 22, AlreadySetUp = 23, Blocked = 24;
+        // An install for one account only. RunsElevated: the token is an administrator's elevated one. OtherAccount: the
+        // Windows session belongs to someone else. Forbidden: the organization's policy. NotStarted: it was rolled back.
+        public const int RunsElevated = 25, OtherAccount = 26, Forbidden = 27, NotStarted = 28;
         public const int MaxName = 100, MaxAnswers = 1024;
         const string Alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        // The install folder and the app in it, under %ProgramFiles% read from HKLM (FullInstall.Root).
-        public static string Folder { get { return Path.Combine(FullInstall.Root, "SupportMCP"); } }
+        // The install folder and the app in it (Scope).
+        public static string Folder { get { return Scope.Current.Folder; } }
         public static string Exe { get { return Path.Combine(Folder, "support.exe"); } }
         // The installed app as the service runs it. A fresh install writes support.exe; an update (DeviceUpdate) points the
         // service at a version file beside it. So whatever starts or names the installed app reads it from the service's
         // command line, and falls back to support.exe.
-        public static string InstalledExe() { return ExeOf(Scm.ImagePath(ServiceName), Folder); }
+        public static string InstalledExe() { return Scope.Current.InstalledExe(); }
         // The quoted exe at the start of a service command line, when it is a version file directly in folder; else
         // folder\support.exe.
         public static string ExeOf(string command, string folder) {
@@ -5337,13 +5758,17 @@ namespace SupportMcp {
             foreach (char c in t) if (char.IsControl(c)) return "Use letters, digits and spaces only.";
             return "";
         }
+        // The third choice of the control step: limited support, installed for this Windows account only.
+        public const string OnlyMe = "only_me", OnlyMeTitle = "Limited support, only for me", OnlyMeDetail = "No administrator needed. Works only while you are signed in to Windows.";
+        public const string FullDetail = "Also works through Windows security prompts and the sign-in screen. Windows asks for an administrator.";
+        public const string LimitedDetail = "Works as the signed-in user only, not Windows security prompts. Windows asks for an administrator.";
         // What stops the wizard from leaving a screen, or "" when nothing does. access and control are null until chosen:
         // nothing is preselected.
         public static string Missing(Screen s, string code, bool useWorkspace, string name, string access, string control) {
             if (s == Screen.Code && !useWorkspace && NormalizeCode(code) == null) return "Type the code from your support team, like ABCDE-FGH23.";
             if (s == Screen.Name) return CheckName(name);
             if (s == Screen.Access && access != "ask" && access != "any") return "Choose how support may connect.";
-            if (s == Screen.Control && control != "full" && control != "limited") return "Choose how much support can do.";
+            if (s == Screen.Control && control != "full" && control != "limited" && control != OnlyMe) return "Choose how much support can do.";
             return "";
         }
 
@@ -5389,16 +5814,30 @@ namespace SupportMcp {
             if (exit == CodeInvalid) return "That code didn't work. It may be used or expired. Ask your support team for a new one.";
             if (exit == Network) return "Can't reach your support team right now. Check the internet connection, then try again.";
             if (exit == Blocked) return OwnerCheck.Blocked;
+            if (exit == RunsElevated) return "This setup runs with administrator rights, so it can't install Support only for you. Open it again without \"Run as administrator\". If this account always has administrator rights, choose one of the first two.";
+            if (exit == OtherAccount) return "This setup runs as another Windows account than the one signed in here. Open it again as yourself.";
+            if (exit == Forbidden) return ForbiddenText;
+            if (exit == NotStarted) return "Setup didn't finish. Windows or a security program didn't let Support start, so nothing was installed.";
             return "Setup didn't finish. Your support team's server refused it. Try again, or ask your support team for help.";
         }
+        public const int BlockedByPolicy = 1260; // ERROR_ACCESS_DISABLED_BY_POLICY
+        public const string ForbiddenText = "Your organization does not allow this on this PC.";
+        // The way on from the two dead ends of an install that needs an administrator, unless it would be refused here too.
+        public const string OnlyMeHint = " Or go back and choose \"" + OnlyMeTitle + "\", which needs no administrator.";
         public const string DeclinedText = "Windows didn't get permission, so nothing was installed. Click Try again to ask once more.";
         public const string UnavailableText = "This Windows account can't install programs. Ask an administrator of this PC to run the setup.";
+        public static string WayOn(string deadEnd) { return WayOn(deadEnd, UserScope.Refusal(true)); }
+        internal static string WayOn(string deadEnd, int refusal) { return refusal == 0 ? deadEnd + OnlyMeHint : deadEnd; }
         // Six digits as the owner reads them: "482 913".
         public static string ShowConfirm(string digits) {
             return digits != null && System.Text.RegularExpressions.Regex.IsMatch(digits, @"^[0-9]{6}\z") ? digits.Substring(0, 3) + " " + digits.Substring(3) : null;
         }
         public static string ModeText(string access) {
             return access == "any" ? "Your support team can connect to this PC any time, even when nobody is at it." : "Support asks you here, on this PC, before each connection. " + TrayText.AdminsCanChange;
+        }
+        // The same for an install for one account.
+        public static string OnlyMeText(string access) {
+            return (access == "any" ? "Your support team can connect any time. " : ModeText(access) + " ") + "Support works only while you are signed in to Windows.";
         }
         // Where the owner uninstalls: Settings, then Apps from Windows 10 (build 10240) on; Control Panel before it.
         public static readonly string AppsPlace = HasSettingsApps() ? "Settings, then Apps" : "Control Panel, then Programs and Features";
@@ -5415,6 +5854,10 @@ namespace SupportMcp {
         }
 
         // A short description of this Windows, reported to the relay. Never fails the install.
+        // An install for one account says so at the end, which is how the team sees it in the list of PCs. The relay keeps
+        // 100 characters, so the front is cut and never the suffix.
+        public const string OnlyUserSuffix = " (this user only)";
+        internal static string OnlyUserOs(string os) { int max = 100 - OnlyUserSuffix.Length; return (os.Length > max ? os.Substring(0, max) : os) + OnlyUserSuffix; }
         // The Windows name and build from the registry: Environment.OSVersion reports 6.2 on Windows 10 and 11 to an exe
         // that does not declare them, and Windows 11 still names itself "Windows 10" in ProductName.
         public static string Os() {
@@ -5444,7 +5887,12 @@ namespace SupportMcp {
         }
         // The tray starts in the system folder: a process's current directory blocks renaming it, and the install folder
         // must stay free to rename aside when the PC is removed.
-        internal static ProcessStartInfo TrayStart() { return new ProcessStartInfo(InstalledExe(), "--tray") { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory }; }
+        internal static ProcessStartInfo TrayStart() { return new ProcessStartInfo(InstalledExe(), Scope.Current.Args("--tray")) { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory }; }
+        // The install this person has already: the whole PC's, else their own. Null: none.
+        internal static Scope SetUp() {
+            if (Scope.Machine.Installed()) return Scope.Machine;
+            try { var mine = new UserScope(); return mine.Installed() ? mine : null; } catch (Exception) { return null; }
+        }
         // The wizard, one per session.
         public static void Run(Application app, Dictionary<string, object> footer, string exe) {
             bool first; using (var mutex = new Mutex(true, "Local\\SupportMcpSetup", out first)) {
@@ -5477,7 +5925,8 @@ namespace SupportMcp {
         readonly Dictionary<DeviceSetup.Screen, FrameworkElement> panels = new Dictionary<DeviceSetup.Screen, FrameworkElement>();
         TextBox codeBox, nameBox;
         CheckBox noCode;
-        RadioButton askRadio, anyRadio, fullRadio, limitedRadio;
+        RadioButton askRadio, anyRadio, fullRadio, limitedRadio, onlyMeRadio;
+        FrameworkElement askInstall, onlyMeInstall, onlyMeBusy;
         DeviceSetup.Screen? focusedFor;
         readonly TextBlock terminalHead, terminalBody;
 
@@ -5486,7 +5935,8 @@ namespace SupportMcp {
             prefilledCode = Wire.Text(footer, "code");
             workspace = Wire.Text(footer, "workspace");
             offersWorkspace = workspace.Length > 0;
-            screen = Scm.Status(DeviceSetup.ServiceName) != null ? DeviceSetup.Screen.Already : DeviceSetup.Screen.Intro;
+            Scope there = DeviceSetup.SetUp(); Scope.Current = there;
+            screen = there != null ? DeviceSetup.Screen.Already : DeviceSetup.Screen.Intro;
 
             Ui.Transparent(this);
             Topmost = false; ShowInTaskbar = true; Title = "Support setup";
@@ -5590,13 +6040,17 @@ namespace SupportMcp {
 
             // Control. Nothing is preselected.
             var controlPanel = new StackPanel();
-            fullRadio = Choice("control", "Full control", "Also works through Windows security prompts and the sign-in screen.");
-            limitedRadio = Choice("control", "Limited support", "Works as the signed-in user only, not Windows security prompts.");
-            controlPanel.Children.Add(fullRadio); controlPanel.Children.Add(limitedRadio);
+            fullRadio = Choice("control", "Full control", DeviceSetup.FullDetail);
+            limitedRadio = Choice("control", "Limited support", DeviceSetup.LimitedDetail);
+            onlyMeRadio = Choice("control", DeviceSetup.OnlyMeTitle, DeviceSetup.OnlyMeDetail);
+            controlPanel.Children.Add(fullRadio); controlPanel.Children.Add(limitedRadio); controlPanel.Children.Add(onlyMeRadio);
             panels[DeviceSetup.Screen.Control] = controlPanel;
 
             // Install.
-            panels[DeviceSetup.Screen.Install] = Para("Windows will ask for permission to install Support. Click Install, then Yes when Windows asks.");
+            askInstall = Para("Windows will ask for permission to install Support. Click Install, then Yes when Windows asks.");
+            onlyMeInstall = Para("Support will be installed for your Windows account only. Windows does not ask for permission. Click Install.");
+            onlyMeBusy = Para("This takes a moment.");
+            panels[DeviceSetup.Screen.Install] = askInstall;
 
             // The terminal screens share one message panel.
             var terminal = new StackPanel(); terminal.Children.Add(terminalHead); terminal.Children.Add(terminalBody);
@@ -5637,32 +6091,42 @@ namespace SupportMcp {
         FrameworkElement Sub(string text) { var t = Ui.Label(text, 12, FontWeights.Normal, p.Muted, Ui.TextFont); t.Margin = new Thickness(0, 8, 0, 0); return t; }
 
         string Access() { return anyRadio.IsChecked == true ? "any" : askRadio.IsChecked == true ? "ask" : null; }
-        string Control() { return fullRadio.IsChecked == true ? "full" : limitedRadio.IsChecked == true ? "limited" : null; }
+        string Control() { return fullRadio.IsChecked == true ? "full" : limitedRadio.IsChecked == true ? "limited" : OnlyMe() ? DeviceSetup.OnlyMe : null; }
+        bool OnlyMe() { return onlyMeRadio.IsChecked == true; }
         bool UseWorkspace() { return offersWorkspace && noCode != null && noCode.IsChecked == true; }
 
         void OnNext() {
-            if (screen >= DeviceSetup.Screen.Done) { if (screen == DeviceSetup.Screen.Already) DeviceSetup.StartTray(); Close(); return; }
+            if (screen >= DeviceSetup.Screen.Done) { if (screen == DeviceSetup.Screen.Already) { Scope.Current = DeviceSetup.SetUp(); DeviceSetup.StartTray(); } Close(); return; }
             if (screen == DeviceSetup.Screen.Install) { BeginInstall(); return; }
             string miss = DeviceSetup.Missing(screen, codeBox != null ? codeBox.Text : "", UseWorkspace(), nameBox != null ? nameBox.Text : "", Access(), Control());
+            // The third choice may not be possible here: say so before the last step.
+            if (miss == "" && screen == DeviceSetup.Screen.Control && OnlyMe()) miss = DeviceSetup.ExitText(UserScope.Refusal(true));
             if (miss != "") { error.Text = miss; error.Visibility = Visibility.Visible; return; }
             error.Visibility = Visibility.Collapsed;
             screen = screen + 1; Render();
         }
         void OnBack() {
+            if (screen == DeviceSetup.Screen.Unavailable) { screen = DeviceSetup.Screen.Control; Render(); return; }
             if (screen >= DeviceSetup.Screen.Code && screen <= DeviceSetup.Screen.Install) { declined = false; error.Visibility = Visibility.Collapsed; screen = screen - 1; Render(); }
         }
 
         void BeginInstall() {
             if (installing) return;
             installing = true; declined = false; error.Visibility = Visibility.Collapsed;
-            string answers = DeviceSetup.EncodeAnswers(nameBox.Text, Access(), Control(), UseWorkspace() ? null : DeviceSetup.NormalizeCode(codeBox.Text));
+            bool onlyMe = OnlyMe();
+            string answers = DeviceSetup.EncodeAnswers(nameBox.Text, Access(), onlyMe ? "limited" : Control(), UseWorkspace() ? null : DeviceSetup.NormalizeCode(codeBox.Text));
             IntPtr owner = new WindowInteropHelper(this).Handle;
             Render();
             worker = new Thread(delegate() {
                 int exit = DeviceSetup.Refused; bool unavailable = false, wasDeclined = false;
                 try {
-                    Consent path = ConsentPath.Detect();
-                    if (path == Consent.Unavailable) unavailable = true;
+                    // Set at each click: the choice may have changed since the last try. The elevated step cannot see this
+                    // person's own install, so the wizard looks again for one made since it opened.
+                    Scope there = DeviceSetup.SetUp(); bool already = there != null && (onlyMe || there.IsUser);
+                    Scope.Current = already ? there : onlyMe ? new UserScope() : Scope.Machine;
+                    if (already) exit = DeviceSetup.AlreadySetUp;
+                    else if (onlyMe) exit = DeviceInstall.InstallForUser(exe, footer, answers); // no elevation, so no prompt
+                    else if (ConsentPath.Detect() == Consent.Unavailable) unavailable = true;
                     else {
                         string nonce = Elevation.Nonce(); string staged = Elevation.Stage(exe);
                         // Want is held open for the whole elevated run; the installer opens it (Wanted) and refuses once it is gone.
@@ -5671,7 +6135,10 @@ namespace SupportMcp {
                         finally { try { Elevation.DeleteTree(Path.GetDirectoryName(staged)); } catch (Exception) { } }
                         if (exit == -1223) wasDeclined = true;
                     }
-                } catch (Exception) { exit = DeviceSetup.Refused; }
+                }
+                // The policy "Automatically deny elevation requests" shows no prompt and ends the request with this error.
+                catch (Win32Exception e) { if (!onlyMe && e.NativeErrorCode == DeviceSetup.BlockedByPolicy) unavailable = true; else exit = onlyMe ? DeviceSetup.NotStarted : DeviceSetup.Refused; }
+                catch (Exception) { exit = onlyMe ? DeviceSetup.NotStarted : DeviceSetup.Refused; }
                 bool un = unavailable, dec = wasDeclined; int code = exit;
                 Post(delegate { FinishInstall(un, dec, code); });
             });
@@ -5709,6 +6176,7 @@ namespace SupportMcp {
             bool terminal = screen >= DeviceSetup.Screen.Done;
             int step = DeviceSetup.StepOf(screen);
             stepLine.Text = step > 0 ? "Step " + step + " of 5" : "";
+            if (screen == DeviceSetup.Screen.Install) panels[screen] = !OnlyMe() ? askInstall : installing ? onlyMeBusy : onlyMeInstall;
             bodyHost.Child = panels.ContainsKey(screen) ? panels[screen] : null;
 
             if (screen == DeviceSetup.Screen.Intro) heading.Text = "Set up Support on this PC";
@@ -5722,7 +6190,7 @@ namespace SupportMcp {
             if (terminal) {
                 if (screen == DeviceSetup.Screen.Done) {
                     terminalHead.Text = (nameBox != null ? nameBox.Text.Trim() : "This PC") + " is ready";
-                    terminalBody.Text = "Your support team now sees this PC in their list. " + DeviceSetup.ModeText(Access()) + " " + DeviceSetup.UninstallText;
+                    terminalBody.Text = "Your support team now sees this PC in their list. " + (OnlyMe() ? DeviceSetup.OnlyMeText(Access()) : DeviceSetup.ModeText(Access())) + " " + DeviceSetup.UninstallText;
                 } else if (screen == DeviceSetup.Screen.Waiting) {
                     string digits = DeviceSetup.ShowConfirm(confirm);
                     terminalHead.Text = "Almost there";
@@ -5732,13 +6200,13 @@ namespace SupportMcp {
                     terminalBody.Text = "Open Support to see its state, or remove it from " + DeviceSetup.AppsPlace + ".";
                 } else {
                     terminalHead.Text = "Can't install on this account";
-                    terminalBody.Text = DeviceSetup.UnavailableText;
+                    terminalBody.Text = DeviceSetup.WayOn(DeviceSetup.UnavailableText);
                 }
             } else if (screen == DeviceSetup.Screen.Install && declined) {
-                error.Text = DeviceSetup.DeclinedText; error.Visibility = Visibility.Visible;
+                error.Text = DeviceSetup.WayOn(DeviceSetup.DeclinedText); error.Visibility = Visibility.Visible;
             }
 
-            back.Visibility = (!terminal && !installing && screen > DeviceSetup.Screen.Intro) ? Visibility.Visible : Visibility.Collapsed;
+            back.Visibility = (!terminal && !installing && screen > DeviceSetup.Screen.Intro) || screen == DeviceSetup.Screen.Unavailable ? Visibility.Visible : Visibility.Collapsed;
             cancel.Visibility = (!terminal && !installing && screen == DeviceSetup.Screen.Intro) ? Visibility.Visible : Visibility.Collapsed;
             next.IsEnabled = !installing;
             next.Visibility = installing ? Visibility.Collapsed : Visibility.Visible;
@@ -5755,7 +6223,7 @@ namespace SupportMcp {
                 UIElement target = screen == DeviceSetup.Screen.Code ? (noCode != null && noCode.IsChecked == true ? (UIElement)noCode : codeBox)
                     : screen == DeviceSetup.Screen.Name ? nameBox
                     : screen == DeviceSetup.Screen.Access ? (anyRadio.IsChecked == true ? anyRadio : askRadio)
-                    : screen == DeviceSetup.Screen.Control ? (limitedRadio.IsChecked == true ? limitedRadio : fullRadio)
+                    : screen == DeviceSetup.Screen.Control ? (onlyMeRadio.IsChecked == true ? onlyMeRadio : limitedRadio.IsChecked == true ? limitedRadio : fullRadio)
                     : next.Visibility == Visibility.Visible ? (UIElement)next : null;
                 if (target != null) Dispatcher.BeginInvoke(DispatcherPriority.Input, (Action)delegate { target.Focus(); Keyboard.Focus(target); });
             }
@@ -5791,12 +6259,12 @@ namespace SupportMcp {
         }
         // The service's binary path (quoted, because %ProgramFiles% has a space) and the tray's startup command.
         public static string ServiceBinary(string exe) { return "\"" + exe + "\" --device-service"; }
-        public static string TrayRunValue(string exe) { return "\"" + exe + "\" --tray"; }
+        public static string TrayRunValue(string exe) { return "\"" + exe + "\" " + Scope.Current.Args("--tray"); }
         // The Apps-list entry's values. A string is written as a REG_SZ, a whole number as a REG_DWORD. There is no
         // DisplayIcon: the exe carries no icon (the tray draws its own at run time).
         public static Dictionary<string, object> AppsValues(string version, string folder, string exe, int estimatedSizeKb) {
             return Wire.Map("DisplayName", DisplayName, "DisplayVersion", version, "Publisher", Publisher,
-                "InstallLocation", folder, "UninstallString", "\"" + exe + "\" --uninstall",
+                "InstallLocation", folder, "UninstallString", "\"" + exe + "\" " + Scope.Current.Args("--uninstall"),
                 "NoModify", 1, "NoRepair", 1, "EstimatedSize", estimatedSizeKb);
         }
         // The install folder: created by an elevated administrator, owned by Administrators, SYSTEM and Administrators
@@ -5856,26 +6324,37 @@ namespace SupportMcp {
             // The wizard holds this event open while UAC is asked. Gone means the wizard closed before the Yes: install nothing.
             var want = Elevation.Wanted("device", args[1]);
             if (want == null) return DeviceSetup.Refused;
-            using (want) return Install(self, footer, answers, want);
+            using (want) return Install(self, footer, answers);
         }
-        static int Install(byte[] self, Dictionary<string, object> footer, Dictionary<string, object> answers, EventWaitHandle want) {
+        // The install for this Windows account only (UserScope), run by the wizard itself: no elevated step, no prompt. The
+        // exe is read once through a held handle, like the elevated one, and the answers are checked the same way.
+        public static int InstallForUser(string exe, Dictionary<string, object> footer, string answers) {
+            int refused = UserScope.Refusal(true);
+            if (refused != 0) return refused;
+            if (Scope.Machine.Installed()) return DeviceSetup.AlreadySetUp;
+            FileStream held = null;
+            try { byte[] self = FullInstall.ReadSelf(exe, out held); return Install(self, footer, DeviceSetup.DecodeAnswers(answers)); }
+            finally { if (held != null) held.Dispose(); }
+        }
+        internal static int Install(byte[] self, Dictionary<string, object> footer, Dictionary<string, object> answers) {
             // One install or remove at a time across the PC: a second gets "already set up" and touches nothing. The
             // want handle (Wanted) already refused a late Yes after the wizard closed, so no further want check is needed.
             Mutex only = null; bool held = false;
-            try { only = SetupMutex(); try { held = only.WaitOne(0); } catch (AbandonedMutexException) { held = true; } } catch (BlockedException) { return DeviceSetup.Blocked; } catch (Exception) { }
+            try { only = Scope.Current.SetupMutex(); try { held = only.WaitOne(0); } catch (AbandonedMutexException) { held = true; } } catch (BlockedException) { return DeviceSetup.Blocked; } catch (Exception) { }
             if (!held) { if (only != null) only.Dispose(); return DeviceSetup.AlreadySetUp; }
             try { return InstallLocked(self, footer, answers); }
             finally { try { only.ReleaseMutex(); } catch (Exception) { } only.Dispose(); }
         }
         static int InstallLocked(byte[] self, Dictionary<string, object> footer, Dictionary<string, object> answers) {
             string origin = Wire.Text(footer, "origin"), folder = DeviceSetup.Folder, exe = DeviceSetup.Exe;
-            Leftover action = LeftoverAction(Scm.Status(DeviceSetup.ServiceName) != null, Directory.Exists(folder) || File.Exists(folder));
+            Scope scope = Scope.Current;
+            Leftover action = LeftoverAction(scope.Installed(), Directory.Exists(folder) || File.Exists(folder));
             if (action == Leftover.AlreadySetUp) return DeviceSetup.AlreadySetUp;
             if (action == Leftover.Clean) CleanLeftover(folder);
-            if (Scm.Status(DeviceSetup.ServiceName) != null || Directory.Exists(folder) || File.Exists(folder)) return DeviceSetup.AlreadySetUp;
+            if (scope.Installed() || Directory.Exists(folder) || File.Exists(folder)) return scope.IsUser ? DeviceSetup.NotStarted : DeviceSetup.AlreadySetUp;
 
             string name = Wire.Text(answers, "name"), access = Wire.Text(answers, "access"), control = Wire.Text(answers, "control");
-            var body = Wire.Map("name", name, "access", access, "control", control, "os", DeviceSetup.Os(), "machine", Environment.MachineName, "app_version", Wire.Version);
+            var body = Wire.Map("name", name, "access", access, "control", control, "os", scope.Os(), "machine", Environment.MachineName, "app_version", Wire.Version);
             if (answers.ContainsKey("code")) body["code"] = Wire.Text(answers, "code"); else body["workspace"] = Wire.Text(footer, "workspace");
             DeviceLink.Answer a = new DeviceLink(origin).Pair(body);
             if (a.Result == DeviceLink.DeviceResult.Offline) return DeviceSetup.Network;
@@ -5887,11 +6366,12 @@ namespace SupportMcp {
             // mutex, but a crash leftover of this session's own is the only thing that could pre-exist) stay untouched.
             bool madeFolder = false, madeService = false, madeRegistry = false;
             try {
-                Native.CreateLocked(folder, LockedFolder()); madeFolder = true; // CreateLocked fails if the folder exists, so this run made it
+                Native.CreateLocked(folder, scope.FolderAcl()); madeFolder = true; // CreateLocked fails if the folder exists, so this run made it
                 using (var f = new FileStream(exe, FileMode.CreateNew)) f.Write(self, 0, Wire.Payload(self));
-                File.SetAccessControl(exe, FullAcl.Window()); // users may read and run support.exe, like the one-off window copy
+                File.SetAccessControl(exe, scope.ExeAcl()); // users may read and run support.exe, like the one-off window copy
                 var record = Wire.Map("origin", origin, "workspace", Wire.Text(a.Body, "workspace"), "device_id", Wire.Text(a.Body, "device_id"),
-                    "key", key, "status", status, "name", name, "access", access, "control", control, "uninstall_event", Elevation.Nonce());
+                    "status", status, "name", name, "access", access, "control", control, "uninstall_event", Elevation.Nonce());
+                scope.StoreKey(record, key);
                 if (status == "pending") record["confirm"] = Wire.Text(a.Body, "confirm");
                 File.WriteAllText(Path.Combine(folder, "device.json"), Wire.Json().Serialize(record)); // inherits the locked folder ACL
                 var history = new System.Collections.ArrayList();
@@ -5899,24 +6379,25 @@ namespace SupportMcp {
                 if (status == "pending") history.Add(Wire.Map("at", Client.UnixNow(), "text", "Waiting for your support team to approve this PC."));
                 File.WriteAllText(Path.Combine(folder, "history.json"), Wire.Json().Serialize(history));
 
-                Scm.Create(DeviceSetup.ServiceName, ServiceDisplay, ServiceDescription, ServiceBinary(exe), true); madeService = true;
+                scope.Create(exe); madeService = true;
                 WriteRegistry(exe, Wire.Version, folder, (Wire.Payload(self) + 1023) / 1024); madeRegistry = true;
-                Scm.Start(DeviceSetup.ServiceName);
+                scope.StartNew();
                 return status == "pending" ? DeviceSetup.Pending : DeviceSetup.Active;
             } catch (Exception) {
                 RollBack(origin, key, folder, madeService, madeRegistry, madeFolder);
-                return DeviceSetup.Refused;
+                return scope.IsUser ? DeviceSetup.NotStarted : DeviceSetup.Refused;
             }
         }
 
         // A crash leftover: tell the relay to forget the PC with any key still in device.json, then remove the folder
         // through handles, so a junction swapped in is removed and never followed.
         static void CleanLeftover(string folder) {
+            Scope.Current.EndLeftovers();
             try {
                 var old = ReadDeviceJson(folder);
-                if (old != null) { string key = Wire.Text(old, "key"), origin = Wire.Text(old, "origin"); if (key.Length > 0 && origin.Length > 0) new DeviceLink(origin).Leave(key); }
+                if (old != null) { string key = Scope.Current.ReadKey(old), origin = Wire.Text(old, "origin"); if (key.Length > 0 && origin.Length > 0) new DeviceLink(origin).Leave(key); }
             } catch (Exception) { }
-            RemoveFolderAside(folder);
+            Scope.Current.RemoveFolder(folder);
         }
         static Dictionary<string, object> ReadDeviceJson(string folder) {
             try { return Wire.Json().Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(folder, "device.json"))); }
@@ -5926,24 +6407,24 @@ namespace SupportMcp {
         // then the service, the registry entries and the folder it made.
         static void RollBack(string origin, string key, string folder, bool service, bool registry, bool folderMade) {
             try { if (key != null && key.Length > 0 && origin.Length > 0) new DeviceLink(origin).Leave(key); } catch (Exception) { }
-            if (service) try { Scm.Remove(DeviceSetup.ServiceName); } catch (Exception) { }
+            if (service) try { Scope.Current.Remove(); } catch (Exception) { }
             if (registry) RemoveRegistry();
-            if (folderMade) RemoveFolderAside(folder);
+            if (folderMade) Scope.Current.RemoveFolder(folder);
         }
         // The tray's startup value and the Apps entry, for the app at exe. An update calls it again for each version file.
         internal static void WriteRegistry(string exe, string version, string folder, int sizeKb) {
-            using (var hklm = SasShare.Machine()) {
-                using (var run = hklm.CreateSubKey(RunKey)) run.SetValue(TrayValueName, TrayRunValue(exe), Microsoft.Win32.RegistryValueKind.String);
-                using (var app = hklm.CreateSubKey(AppsKey))
+            using (var hive = Scope.Current.Hive()) {
+                using (var run = hive.CreateSubKey(RunKey)) run.SetValue(TrayValueName, TrayRunValue(exe), Microsoft.Win32.RegistryValueKind.String);
+                using (var app = hive.CreateSubKey(AppsKey))
                     foreach (var kv in AppsValues(version, folder, exe, sizeKb))
                         app.SetValue(kv.Key, kv.Value, kv.Value is int ? Microsoft.Win32.RegistryValueKind.DWord : Microsoft.Win32.RegistryValueKind.String);
             }
         }
         public static void RemoveRegistry() {
             try {
-                using (var hklm = SasShare.Machine()) {
-                    using (var run = hklm.OpenSubKey(RunKey, true)) if (run != null) run.DeleteValue(TrayValueName, false);
-                    hklm.DeleteSubKeyTree(AppsKey, false);
+                using (var hive = Scope.Current.Hive()) {
+                    using (var run = hive.OpenSubKey(RunKey, true)) if (run != null) run.DeleteValue(TrayValueName, false);
+                    hive.DeleteSubKeyTree(AppsKey, false);
                 }
             } catch (Exception) { }
         }
@@ -5952,6 +6433,10 @@ namespace SupportMcp {
     // The display state of a saved PC, as the tray shows it. active and pending are the server's; the rest are local.
     public static class DeviceState {
         public const string Active = "active", Pending = "pending", Expired = "expired", Removed = "removed", UpdateNeeded = "update_needed", Offline = "offline";
+        // A user install the organization's policy forbids: it runs only to say so.
+        public const string Forbidden = "forbidden";
+        // A user install whose key Windows can no longer open (an administrator reset the account's password).
+        public const string KeyLost = "key_lost";
     }
 
     // --device-service: the saved PC's background service (LocalSystem). It checks in with the relay over the
@@ -5961,7 +6446,8 @@ namespace SupportMcp {
     // or entirely as the signed-in user with limited support. Besides that it installs releases signed with the
     // project key, and nothing else (Updater, DeviceUpdate), and never while a session is waiting or live. The pure
     // parts (the state map, the timing, the status frame, the history and session rules) are static so the native
-    // tests can drive them without a live service.
+    // tests can drive them without a live service. A user install runs the same class without the service manager, as the
+    // user and in their session (UserScope.RunAgent); what differs comes from Scope.
     public sealed class DeviceService : ServiceBase {
         public const string PipeName = "SupportMcpDevice-ui";
         // The tray's pipe: SYSTEM creates instances, interactive users read and write data, never the network.
@@ -5975,6 +6461,8 @@ namespace SupportMcp {
         // While the doorbell is connected: every six hours, with up to ten minutes of jitter.
         public const long DoorbellEveryMs = 6 * 3600 * 1000L, DoorbellJitterMaxMs = 600000;
         public const int HistoryCap = 50, PipeReadMax = 65536;
+        // The longest sleep between two looks at the doorbell and the policy, and the refresh limit. The tests shorten them.
+        internal static int LookMs = 30000; internal static long RefreshMs = RefreshMinMs;
 
         // ---- the pure parts --------------------------------------------------------------------------------------
         public enum Schedule { Normal, Backoff, Update, Stopped }
@@ -6014,7 +6502,7 @@ namespace SupportMcp {
         // The last HistoryCap lines are kept, newest last.
         public static void TrimHistory(System.Collections.ArrayList list) { while (list.Count > HistoryCap) list.RemoveAt(0); }
         // A refresh forces a check-in at most once every thirty seconds.
-        public static bool RefreshDue(long lastRefresh, long now) { return now - lastRefresh >= RefreshMinMs; }
+        public static bool RefreshDue(long lastRefresh, long now) { return now - lastRefresh >= RefreshMs; }
         // The time to the next check-in. Backoff and a 426 (Update) keep their own; otherwise six hours plus jitter while the
         // doorbell is connected and the PC is active, and five minutes plus jitter while it is not, or the PC is pending.
         public static long NextDelay(Schedule sched, bool doorbell, string status, long backoff, Random r) {
@@ -6086,10 +6574,11 @@ namespace SupportMcp {
         // The corner windows' pipe, made at the first session: "SupportMcp-<cornerId>-ui", so --window <cornerId> finds it.
         UiServer cornerUi; string cornerId = "";
         // The tests replace these: where a session runs, the signed-in user's token, and the question.
-        internal Func<TargetChoice> Targets = LiveTarget;
-        internal Func<uint, IntPtr> UserTokens = ScreenHost.QueryUser;
+        internal Func<TargetChoice> Targets = Scope.Current.Target;
+        internal Func<uint, IntPtr> UserTokens = Scope.Current.UserToken;
         internal Func<uint, SessionPointer, bool, WaitHandle, bool> Asker;
-        internal string CornerSddl = UiServer.Sddl;
+        internal string CornerSddl = Scope.Current.CornerAcl;
+        bool forbidden; // the organization's policy, as last read (Forbid). Under the gate.
         bool updateLogged, terminal;
         int allowing;
         int localChanges; // bumped under the gate by each local access change, so CheckIn can spot a stale answer
@@ -6126,19 +6615,26 @@ namespace SupportMcp {
             if (c != null) { c.Stop(null, false); c.Join(5000); }
         }
 
+        // A user install: the same work without the service manager, until stop is set. A sign-out or a restart ends the
+        // process with no word to the relay, so a session the person allowed is rejoined after the next sign-in.
+        // False when it could not begin (device.json cannot be read now): the process then ends, so the tray tries again.
+        internal bool RunUntil(WaitHandle asked) { OnStart(null); bool ran = WaitHandle.WaitAny(new WaitHandle[] { asked, unready }) == 0; OnStop(); return ran; }
+        readonly ManualResetEvent unready = new ManualResetEvent(false);
+
         void Run() {
             try {
-                if (!Prepare()) return; // no device.json, or a damaged one: nothing to run
+                if (!Prepare()) { unready.Set(); return; } // no device.json, or a damaged one: nothing to run
                 uninstall = CreateUninstall();
+                bool off = Forbid();
                 StartPipe();
-                if (!terminal) StartBell();
+                if (!terminal && !off) StartBell();
                 // A removed or expired PC keeps serving the pipe (so the tray shows it) but never checks in again. The
                 // loop still runs while its trial is open, until the commit gets through.
                 if (!terminal || trial) Loop();
             } catch (Exception) { }
         }
         void StartPipe() {
-            try { ui = new UiServer(PipeName, Handle, delegate(uint s) { return true; }, Sddl, 1024); } // the SDDL limits callers to interactive users
+            try { ui = new UiServer(Scope.Current.PipeName, Handle, delegate(uint s) { return true; }, Scope.Current.PipeAcl, 1024); } // the SDDL limits callers to interactive users (a user install: to that user)
             catch (Exception) { ui = null; } // a squatter took the name: the loop retries, and the service still checks in
         }
         // device.json, written by the install. Returns false when it is missing or damaged. A stored terminal state
@@ -6147,8 +6643,8 @@ namespace SupportMcp {
             try {
                 var m = Wire.Json().Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(folder, "device.json")));
                 if (m == null) return false;
-                origin = Wire.Text(m, "origin"); key = Wire.Text(m, "key"); deviceId = Wire.Text(m, "device_id"); workspace = Wire.Text(m, "workspace");
-                name = Wire.Text(m, "name"); access = Wire.Text(m, "access"); control = Wire.Text(m, "control") == "full" ? "full" : "limited";
+                origin = Wire.Text(m, "origin"); key = Scope.Current.ReadKey(m); deviceId = Wire.Text(m, "device_id"); workspace = Wire.Text(m, "workspace");
+                name = Wire.Text(m, "name"); access = Wire.Text(m, "access"); control = Wire.Text(m, "control") == "full" && !Scope.Current.IsUser ? "full" : "limited"; // a user install is always limited
                 status = Wire.Text(m, "status"); confirm = Wire.Text(m, "confirm");
                 uninstallPart = Wire.Text(m, "uninstall_event"); if (!ValidPart(uninstallPart)) uninstallPart = "";
                 accepted = Wire.Text(m, "accepted_session"); if (!System.Text.RegularExpressions.Regex.IsMatch(accepted, @"^[0-9a-f]{64}\z")) accepted = "";
@@ -6156,7 +6652,9 @@ namespace SupportMcp {
                 terminal = stored == DeviceState.Removed || stored == DeviceState.Expired;
                 state = terminal ? stored : status;
                 rules.Load(m);
-                if (key.Length == 0 || origin.Length == 0) return false;
+                // A user install's key that Windows no longer opens: no check-in, but the pipe says so.
+                if (key.Length == 0 && origin.Length > 0 && Scope.Current.IsUser) { terminal = true; state = DeviceState.KeyLost; }
+                else if (key.Length == 0 || origin.Length == 0) return false;
             } catch (Exception) { return false; }
             LoadHistory();
             return true;
@@ -6213,8 +6711,10 @@ namespace SupportMcp {
             while (!stop.WaitOne(0)) {
                 try {
                     if (ui == null) StartPipe(); // retry a pipe the service could not create (a squatter held the name)
-                    // A removed or expired PC sends nothing; it only commits a trial still open.
-                    if (!terminal) CheckIn(ref backoff); else if (trial) FinishTrial(DeviceLink.DeviceResult.Ok, 200);
+                    // A removed or expired PC sends nothing; it only commits a trial still open. So does one the organization's
+                    // policy forbids, until that is lifted.
+                    bool off = Forbid();
+                    if (!terminal && !off) CheckIn(ref backoff); else if (trial) FinishTrial(DeviceLink.DeviceResult.Ok, 200);
                     if (stop.WaitOne(0)) break;
                     Schedule sched; bool done; string st; lock (gate) { sched = lastSchedule; done = terminal; st = status; }
                     if (done) StopBell();
@@ -6230,8 +6730,8 @@ namespace SupportMcp {
                         if (soon > 0) delay = Math.Min(delay, soon);
                         long left = from + delay - PauseClock.Now();
                         if (left <= 0) break;
-                        which = WaitHandle.WaitAny(waits, (int)Math.Min(left, 30000));
-                        if (which != WaitHandle.WaitTimeout) break;
+                        which = WaitHandle.WaitAny(waits, (int)Math.Min(left, LookMs));
+                        if (which != WaitHandle.WaitTimeout || Forbid() != off) break;
                     }
                     if (which == 0 || (uninstall != null && which == 2)) break;
                 } catch (Exception) {
@@ -6241,6 +6741,19 @@ namespace SupportMcp {
             }
         }
         Schedule lastSchedule = Schedule.Normal;
+        // Reads the organization's policy (Scope.Forbidden, a user install only) and acts on a change. Forbidden: the session
+        // ends, the doorbell closes and no check-in goes out; the pipe stays, so the tray says why. True while forbidden.
+        bool Forbid() {
+            bool now = Scope.Current.Forbidden(); Session c;
+            lock (gate) {
+                if (now == forbidden) return now;
+                forbidden = now; c = current;
+                AddLine(now ? "Your organization turned Support off on this PC." : "Your organization allows Support on this PC again.");
+            }
+            if (now) { StopBell(); if (c != null) c.Stop(null, true); }
+            else { StartBell(); wake.Set(); }
+            return now;
+        }
         void CheckIn(ref long backoff) {
             // A local "any time" change made while this hello is in flight is newer than its answer's access.
             int seenLocal; lock (gate) seenLocal = localChanges;
@@ -6318,7 +6831,7 @@ namespace SupportMcp {
             try {
                 var st = UpdateState.TryLoad(folder);
                 if (st == null || !st.InTrial) return;
-                var p = run(File.Exists(st.From) ? st.From : exe, args);
+                var p = run(File.Exists(st.From) ? st.From : exe, Scope.Current.Args(args));
                 if (p != null) p.Dispose();
             } catch (Exception) { }
         }
@@ -6356,7 +6869,7 @@ namespace SupportMcp {
                 st.StagedFile = file; st.StagedVersion = note.Version; st.StagedSha = note.Sha256; st.StagedSize = note.Size;
                 st.Save(folder);
                 switching = true;
-                switcher = run(exe, DeviceUpdate.SwitchArgs(file));
+                switcher = run(exe, Scope.Current.Args(DeviceUpdate.SwitchArgs(file)));
             } catch (Exception) { DropStaged(); }
         }
         // Writes the exe as support-<version>-<8 hex>.exe in the install folder, with the app's ACL (FullAcl.Window) from
@@ -6367,7 +6880,7 @@ namespace SupportMcp {
             string file = Path.Combine(folder, UpdateSwitch.VersionFileName(note.Version, Elevation.Nonce().Substring(0, 8)));
             FileStream hold = null; bool made = false;
             try {
-                using (var w = new FileStream(file, FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.WriteThrough, FullAcl.Window())) { made = true; w.Write(all, 0, n); w.Flush(true); }
+                using (var w = new FileStream(file, FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.WriteThrough, Scope.Current.ExeAcl())) { made = true; w.Write(all, 0, n); w.Flush(true); }
                 hold = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
                 if (hold.Length != note.Size || ReleaseKey.Sha256Hex(hold) != note.Sha256) throw new InvalidDataException("the written file does not match the note");
                 stagedHold = hold; stagedFile = file;
@@ -6408,11 +6921,11 @@ namespace SupportMcp {
                     if (UpdateSwitch.IsAside(Path.GetFileName(file))) try { File.Delete(file); } catch (Exception) { }
             } catch (Exception) { }
         }
-        // A SYSTEM child in session 0 with no window, started in the system folder.
+        // A SYSTEM child in session 0 (a user install: the user's own) with no window, started in the system folder.
         static Process RunHidden(string file, string args) {
             return Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
         }
-        Dictionary<string, object> Report() { return Wire.Map("os", DeviceSetup.Os(), "machine", Environment.MachineName, "app_version", Wire.Version); }
+        Dictionary<string, object> Report() { return Wire.Map("os", Scope.Current.Os(), "machine", Environment.MachineName, "app_version", Wire.Version); }
         static Dictionary<string, object> ReadDev(Dictionary<string, object> body) { object o; return body != null && body.TryGetValue("device", out o) ? o as Dictionary<string, object> : null; }
 
         // The pipe handler. status and refresh answer at once; allow_any_time is accepted at once and its relay call
@@ -6429,17 +6942,17 @@ namespace SupportMcp {
         Dictionary<string, object> Snapshot() {
             lock (gate) {
                 var copy = new System.Collections.ArrayList(history); var c = current; bool live = c != null && c.Hosting;
-                return StatusFrame(name, access, control, state, confirm, lastOkAt, copy, live ? c.Driver : null, live ? c.Since : 0, uninstallPart);
+                return StatusFrame(name, access, control, forbidden ? DeviceState.Forbidden : state, confirm, lastOkAt, copy, live ? c.Driver : null, live ? c.Since : 0, uninstallPart);
             }
         }
         // Call 3: any interactive user may turn on "any time", and only when it is "ask". Nothing here ever sends "ask".
         void QueueAllow() {
-            lock (gate) { if (access != "ask" || terminal) return; }
+            lock (gate) { if (access != "ask" || terminal || forbidden) return; }
             if (Interlocked.CompareExchange(ref allowing, 1, 0) != 0) return; // one in flight at a time
             ThreadPool.QueueUserWorkItem(delegate { try { AllowAnyTime(); } finally { Interlocked.Exchange(ref allowing, 0); } });
         }
         void AllowAnyTime() {
-            lock (gate) { if (access != "ask" || terminal) return; }
+            lock (gate) { if (access != "ask" || terminal || forbidden) return; }
             DeviceLink.Answer a;
             try { a = link.Update(key, Wire.Map("access", "any")); } catch (Exception) { return; }
             if (!a.Ok) return;
@@ -6480,7 +6993,9 @@ namespace SupportMcp {
         void Trim() { TrimHistory(history); }
         void SaveHistory() { WriteAtomic(Path.Combine(folder, "history.json"), Wire.Json().Serialize(history)); }
         void Save() {
-            var m = Wire.Map("origin", origin, "workspace", workspace, "device_id", deviceId, "key", key, "status", status, "name", name, "access", access, "control", control);
+            if (key.Length == 0) return; // never over a key this account cannot open now
+            var m = Wire.Map("origin", origin, "workspace", workspace, "device_id", deviceId, "status", status, "name", name, "access", access, "control", control);
+            Scope.Current.StoreKey(m, key);
             if (status == DeviceState.Pending && confirm.Length > 0) m["confirm"] = confirm;
             if (terminal) m["state"] = state; // removed or expired, so a reboot serves it without checking in
             if (uninstallPart.Length > 0) m["uninstall_event"] = uninstallPart;
@@ -6510,13 +7025,16 @@ namespace SupportMcp {
         // Its name has a random part, but any signed-in user can read that from the status frame, so whoever opens it
         // checks its owner first (issue #22). One that someone else made first is never used: the service picks a new part.
         public static bool ValidPart(string part) { return part != null && System.Text.RegularExpressions.Regex.IsMatch(part, @"^[0-9a-f]{32}\z"); }
-        internal static EventWaitHandle OwnEvent(string name) {
+        internal static EventWaitHandleSecurity ServiceEventAcl() {
             var sec = new EventWaitHandleSecurity();
             sec.AddAccessRule(new EventWaitHandleAccessRule(FullAcl.SystemSid, EventWaitHandleRights.FullControl, AccessControlType.Allow));
             sec.AddAccessRule(new EventWaitHandleAccessRule(FullAcl.AdminsSid, EventWaitHandleRights.FullControl, AccessControlType.Allow));
             sec.AddAccessRule(new EventWaitHandleAccessRule(FullAcl.InteractiveSid, EventWaitHandleRights.Synchronize | EventWaitHandleRights.ReadPermissions, AccessControlType.Allow));
+            return sec;
+        }
+        internal static EventWaitHandle OwnEvent(string name) {
             EventWaitHandle e; bool created;
-            try { e = new EventWaitHandle(false, EventResetMode.ManualReset, name, out created, sec); } catch (Exception) { return null; }
+            try { e = new EventWaitHandle(false, EventResetMode.ManualReset, name, out created, Scope.Current.EventAcl()); } catch (Exception) { return null; }
             if (created || OwnerCheck.Trusted(e)) return e;
             e.Dispose(); return null;
         }
@@ -6524,18 +7042,18 @@ namespace SupportMcp {
         EventWaitHandle CreateUninstall() {
             for (int i = 0; i < 4; i++) {
                 string part; lock (gate) { if (!ValidPart(uninstallPart)) { uninstallPart = Elevation.Nonce(); Save(); } part = uninstallPart; }
-                var e = OwnEvent(UninstallPrefix + part);
+                var e = OwnEvent(Scope.Current.UninstallPrefix + part);
                 if (e != null) return e;
                 lock (gate) uninstallPart = "";
             }
             return null;
         }
         // A tray opens this to watch for uninstall, from the part its status frame gave; null when there is none to trust.
-        public static EventWaitHandle WatchUninstall(string part) { return ValidPart(part) ? OwnerCheck.OpenEvent(UninstallPrefix + part, EventWaitHandleRights.Synchronize) : null; }
+        public static EventWaitHandle WatchUninstall(string part) { return ValidPart(part) ? OwnerCheck.OpenEvent(Scope.Current.UninstallPrefix + part, EventWaitHandleRights.Synchronize) : null; }
         // The uninstaller sets this PC's event (part from device.json), and the fixed name of 0.5.0 for trays still on it,
         // each only when SYSTEM or Administrators own it. Modify is the right needed to Set; Synchronize lets it also wait.
         public static void SignalUninstall(string part) {
-            var names = new List<string>(); if (ValidPart(part)) names.Add(UninstallPrefix + part); names.Add(UninstallEvent);
+            var names = new List<string>(); if (ValidPart(part)) names.Add(Scope.Current.UninstallPrefix + part); if (!Scope.Current.IsUser) names.Add(UninstallEvent);
             foreach (string n in names) { try { var e = OwnerCheck.OpenEvent(n, EventWaitHandleRights.Synchronize | EventWaitHandleRights.Modify); if (e != null) using (e) e.Set(); } catch (Exception) { } }
         }
 
@@ -6544,9 +7062,9 @@ namespace SupportMcp {
         public static string ReadConfirm() {
             for (int i = 0; i < 10; i++) {
                 try {
-                    using (var c = Pipes.Client(PipeName)) {
+                    using (var c = Pipes.Client(Scope.Current.PipeName)) {
                         c.Connect(1000);
-                        if (Pipes.ServerIsService(c.SafePipeHandle)) {
+                        if (Scope.Current.TrustsServer(c.SafePipeHandle)) {
                             Pipes.Write(c, Wire.Map("type", "status"));
                             var r = Pipes.Read(c, PipeReadMax, UiServer.ReadMs);
                             string s = Wire.Text(r, "state");
@@ -6604,7 +7122,7 @@ namespace SupportMcp {
                 if (cornerUi != null) return cornerUi;
                 string id = Elevation.Nonce().Substring(0, 8);
                 try {
-                    cornerUi = new UiServer(Backstop.Name(id) + "-ui", CornerStatus, delegate { EndByOwner(0, false); }, delegate(uint s) { Session c = current; return c != null && c.Hosting && c.Target == s; }, CornerSddl);
+                    cornerUi = new UiServer(Scope.Current.CornerPipe(id), CornerStatus, delegate { EndByOwner(0, false); }, delegate(uint s) { Session c = current; return c != null && c.Hosting && c.Target == s; }, CornerSddl);
                     cornerId = id;
                 } catch (Exception) { cornerUi = null; } // a squatter took the name: no corner window this time, the next session tries a new one
                 return cornerUi;
@@ -6613,11 +7131,11 @@ namespace SupportMcp {
         // What the corner window reads (ServiceLink): the live session, or "ended" between sessions.
         Dictionary<string, object> CornerStatus() {
             Session c; lock (gate) c = current;
-            string access; lock (gate) access = this.access;
-            return c != null && c.Hosting ? c.WindowStatus() : Wire.Map("ended", true, "access", access == "any" ? "any" : "ask");
+            string access; lock (gate) access = forbidden ? DeviceState.Forbidden : this.access == "any" ? "any" : "ask";
+            return c != null && c.Hosting ? c.WindowStatus() : Wire.Map("ended", true, "access", access);
         }
         // Live: the console session when someone is signed in there, else the active Remote Desktop sessions with a user.
-        static TargetChoice LiveTarget() {
+        internal static TargetChoice LiveTarget() {
             uint console = Native.WTSGetActiveConsoleSessionId();
             IntPtr t = ScreenHost.QueryUser(console); bool user = t != IntPtr.Zero; if (user) Native.CloseHandle(t);
             var remote = new List<uint>();
@@ -6630,7 +7148,7 @@ namespace SupportMcp {
         // The question, as the signed-in user in their session: support.exe --device-ask with who asks and the team (never
         // the key). Allow is its exit code DeviceAsk.Allowed; anything else, a crash, no answer in time, or stop, is no.
         bool AskLive(uint session, SessionPointer p, bool full, WaitHandle stopped) {
-            IntPtr token = ScreenHost.QueryUser(session); if (token == IntPtr.Zero) return false;
+            IntPtr token = UserTokens(session); if (token == IntPtr.Zero) return false;
             IntPtr job = IntPtr.Zero, process = IntPtr.Zero;
             try {
                 job = CommandJob.KillOnClose();
@@ -6696,6 +7214,7 @@ namespace SupportMcp {
             }
             void Run() {
                 try {
+                    if (svc.Forbid()) return; // the policy changed since the check-in: this session never starts
                     if (forceDecline != null) { Decline(forceDecline); return; }
                     var t = svc.Targets(); target = t.Session;
                     string access, control; lock (svc.gate) { access = svc.access; control = svc.control; }
@@ -6709,7 +7228,7 @@ namespace SupportMcp {
                         if (stopped.WaitOne(0)) return;
                         if (!yes) { Decline("declined"); return; }
                     }
-                    if (stopped.WaitOne(0)) return;
+                    if (stopped.WaitOne(0) || svc.Forbid()) return;
                     Host(t);
                 } catch (Exception) { }
                 finally { Hosting = false; Finished = true; var h = host; if (h != null) h.Close(); }
@@ -6725,7 +7244,7 @@ namespace SupportMcp {
                 }
                 svc.Accept(P.Id);
                 var ui = svc.CornerUi(); string corner; lock (svc.gate) corner = svc.cornerId;
-                var h = new ScreenHost(svc.exe, "SupportMcpDevice-" + P.Id.Substring(0, 8), svc.exe, corner, 0, limited, limited || t.Kind == DeviceService.Target.Remote, t.Session, user, svc.UserTokens) { Ui = ui };
+                var h = new ScreenHost(svc.exe, Scope.Current.HelperPipe(P.Id.Substring(0, 8)), svc.exe, corner, 0, limited, limited || t.Kind == DeviceService.Target.Remote, t.Session, user, svc.UserTokens) { Ui = ui };
                 // The first connection may take until the session's own end; the relay's welcome then sets the real deadline.
                 long left = P.ExpiresAt > 0 ? P.ExpiresAt - global::SupportMcp.Client.UnixNow() : FullState.DayMs;
                 var cfg = Wire.Map("origin", svc.origin, "sid", P.Id, "key", "", "startup_ms", Math.Max(600000, Math.Min(FullState.DayMs, left)));
@@ -6734,6 +7253,7 @@ namespace SupportMcp {
                 c.LinkChanged += delegate(bool up) { linkUp = up; };
                 c.BusyChanged += delegate(int n) { Thread.VolatileWrite(ref busy, n); };
                 h.Client = delegate { return c; };
+                if (Scope.Current.IsUser) c.Away = h.Away;
                 h.Helper.Changed += delegate { c.Nudge(); }; // an escape or a desktop switch reaches the relay at once
                 host = h; client = c;
                 Interlocked.Exchange(ref since, global::SupportMcp.Client.UnixNow()); Hosting = true;
@@ -6743,7 +7263,7 @@ namespace SupportMcp {
             void Supervise() {
                 if (!Monitor.TryEnter(superviseGate)) return;
                 try {
-                    var h = host; if (h == null || !Hosting) return;
+                    var h = host; if (h == null || !Hosting || svc.Forbid()) return;
                     try { h.Helper.Ensure(); } catch (Exception) { }
                     try { h.EnsureWindow(); } catch (Exception) { }
                 } finally { Monitor.Exit(superviseGate); }
@@ -6777,6 +7297,7 @@ namespace SupportMcp {
         internal bool TestInit() { if (!Load()) return false; link = new DeviceLink(origin); return true; }
         long testBackoff;
         internal void TestCheckInOnce() { long b = testBackoff; CheckIn(ref b); testBackoff = b; }
+        internal bool TestForbid() { return Forbid(); }
         internal Dictionary<string, object> TestHandle(Dictionary<string, object> m) { return Handle(m, 0); }
         internal Dictionary<string, object> TestHandle(Dictionary<string, object> m, uint callerSession) { return Handle(m, callerSession); }
         internal EventWaitHandle TestCreateUninstall() { return CreateUninstall(); }
@@ -7146,7 +7667,7 @@ namespace SupportMcp {
         internal static Mutex Lock(int ms) {
             Mutex m = null;
             try {
-                m = DeviceInstall.SetupMutex(LockName);
+                m = Scope.Current.SetupMutex();
                 bool held; try { held = m.WaitOne(ms); } catch (AbandonedMutexException) { held = true; }
                 if (held) return m;
             } catch (Exception) { }
@@ -7159,7 +7680,7 @@ namespace SupportMcp {
         public static int Switch(string self, string file, string folder) {
             try { file = Path.GetFullPath(file); } catch (Exception) { return UpdateSwitch.Refused; }
             if (!UpdateSwitch.InFolder(file, folder) || !UpdateSwitch.IsVersionFile(Path.GetFileName(file)) || UpdateSwitch.Same(file, self)) return UpdateSwitch.Refused;
-            var m = Lock(0);
+            var m = Lock(Scope.Current.IsUser ? 10000 : 0); // a user install's tray holds it for the moment it starts the background process
             if (m == null) return UpdateSwitch.Busy;
             try {
                 var st = UpdateState.TryLoad(folder);
@@ -7194,22 +7715,24 @@ namespace SupportMcp {
         // Watches the open trial of file until it is committed or rolled back by someone else (Ok), or rolls it back once
         // it is still open at its deadline, and at least TrialMs after the watch began (RolledBack). The deadline is read
         // from update.json each time, so a trial window the new version renewed at its start counts. A deadline further
-        // away than twice TrialMs (a damaged record) is not waited for.
+        // away than twice TrialMs (a damaged record) is not waited for. A user install has no failure action, so there a
+        // background process that is gone at two looks in a row is rolled back at once.
         static int Watch(string folder, string file) {
-            var clock = Stopwatch.StartNew();
+            var clock = Stopwatch.StartNew(); int gone = 0;
             while (true) {
                 Thread.Sleep(PollMs);
                 var now = UpdateState.TryLoad(folder);
                 if (now == null) continue;
                 if (UpdateSwitch.WatchOver(now, file)) return UpdateSwitch.Ok;
-                if (!Due(now, clock)) continue;
+                gone = Gone() ? gone + 1 : 0;
+                if (!Due(now, clock) && gone < 2) continue;
                 var again = Lock(60000);
                 if (again == null) continue;
                 try {
                     var st = UpdateState.TryLoad(folder);
                     if (st == null) continue;
                     if (UpdateSwitch.WatchOver(st, file)) return UpdateSwitch.Ok;
-                    if (!Due(st, clock)) continue;
+                    if (!Due(st, clock) && !(gone >= 2 && Gone())) continue;
                     try { RollBackLocked(folder, true, true); } catch (IOException) { continue; } // update.json unreadable now: look again
                     return UpdateSwitch.RolledBack;
                 } finally { Unlock(again); }
@@ -7277,6 +7800,7 @@ namespace SupportMcp {
                 bool gone = !File.Exists(from), pointed = gone;
                 if (!gone) { try { Repoint(from, fromVersion, folder); pointed = true; } catch (Exception) { } }
                 if (!pointed) return true;
+                if (gone) Keep(st.To, version, folder);
                 try { SetActions(null); } catch (Exception) { }
                 DeviceService.AppendHistory(folder, gone ? "Support couldn't update to version " + version + "." : "Support couldn't update to version " + version + ", so it went back to version " + fromVersion + ".");
                 st = UpdateState.TryLoad(folder);
@@ -7305,6 +7829,7 @@ namespace SupportMcp {
                 if (st == null) return Committed.Busy;
                 if (UpdateSwitch.OnStart(st, self, Client.UnixNow()) != UpdateSwitch.Start.Trial) return Committed.NoTrial;
                 try { SetActions(null); } catch (Exception) { }
+                Keep(self, st.Version, folder);
                 version = st.Version; st.Previous = st.From; st.ClearTrial(); st.Save(folder);
                 return Committed.Done;
             } catch (Exception) { return Committed.Busy; }
@@ -7314,12 +7839,21 @@ namespace SupportMcp {
         // The service's command line, the tray's startup value and the Apps entry (64-bit view), all for exe.
         static void Repoint(string exe, string version, string folder) {
             if (Dry) { if (DryRepointFails) throw new Win32Exception(1055); Log("point " + exe + " " + version); return; }
+            Scope.Current.Point(exe, version, folder);
+        }
+        // The new version stays: a user install's entries move to it only now.
+        static void Keep(string exe, string version, string folder) { if (!Dry) Scope.Current.Committing(exe, version, folder); }
+        static bool Gone() { return !Dry && Scope.Current.Gone(); }
+        internal static void PointService(string exe, string version, string folder) {
             Retrying(delegate { Scm.SetBinary(DeviceSetup.ServiceName, DeviceInstall.ServiceBinary(exe)); });
             // The service's command line is what counts; the tray's startup value and the Apps entry are best effort.
             try { DeviceInstall.WriteRegistry(exe, version, folder, (int)((new System.IO.FileInfo(exe).Length + 1023) / 1024)); } catch (Exception) { }
         }
         static void SetActions(string rollbackCommand) {
             if (Dry) { Log(rollbackCommand == null ? "actions restart" : "actions " + rollbackCommand); return; }
+            Scope.Current.OnFailure(rollbackCommand);
+        }
+        internal static void ServiceActions(string rollbackCommand) {
             Retrying(delegate { Scm.SetFailureActions(DeviceSetup.ServiceName, rollbackCommand); });
         }
         // Runs a configuration change, retrying only while the service database is locked (1055) for ConfigRetryMs
@@ -7334,11 +7868,11 @@ namespace SupportMcp {
         }
         // Tests only: makes the dry repoint fail, as a locked service database would.
         internal static bool DryRepointFails = false;
-        static void Stop() { if (Dry) Log("stop"); else Scm.StopAndWait(DeviceSetup.ServiceName, 60000); }
+        static void Stop() { if (Dry) Log("stop"); else Scope.Current.Stop(); }
         // Starts the service. retry: keep trying for StartRetryMs, waiting 1 s, then 2, 4 and so on up to 30 s between tries,
         // so a user who holds the old file open without sharing only delays the rollback. Never throws.
-        static void Start(bool retry) {
-            if (Dry) { Log("start"); return; }
+        static void Start(bool retry) { if (Dry) Log("start"); else Scope.Current.Start(retry); }
+        internal static void StartService(bool retry) {
             var clock = Stopwatch.StartNew(); int wait = 1000;
             while (true) {
                 Scm.StartTolerant(DeviceSetup.ServiceName);
@@ -7359,6 +7893,16 @@ namespace SupportMcp {
     public static class TrayText {
         public const string NoOne = "No one is connected.";
         public const string NotRunning = "Support's background service isn't running.";
+        // A user install: the tray starts the background process again by itself, unless it refuses to run here (UserScope).
+        public const string NotRunningUser = "Support isn't running yet. It starts again by itself.";
+        public const string ElevatedUser = "Support is not running, because this Windows account runs programs with administrator rights. Uninstall it and set it up for the whole PC.";
+        public const string OtherUser = "Support is not running, because this session belongs to another Windows account.";
+        public static string Down() {
+            var user = Scope.Current as UserScope; if (user == null) return NotRunning;
+            int no = user.StartRefused;
+            return no == DeviceSetup.RunsElevated ? ElevatedUser : no == DeviceSetup.OtherAccount ? OtherUser : no == DeviceSetup.Blocked ? OwnerCheck.Blocked : NotRunningUser;
+        }
+        public const string OnlySignedIn = "It works only while you are signed in to Windows.";
         public const string TeamOnly = "Only your support team can change this.";
         public const string AllowAction = "Allow support to connect any time";
         public const string AllowConfirm = "Allow support to connect any time? You can't undo this from this PC. Only your support team can turn it back to asking first.";
@@ -7378,6 +7922,8 @@ namespace SupportMcp {
             if (state == DeviceState.Removed) return "Your support team removed this PC.";
             if (state == DeviceState.UpdateNeeded) return "Support needs an update.";
             if (state == DeviceState.Offline) return "Can't reach your support team right now.";
+            if (state == DeviceState.Forbidden) return DeviceSetup.ForbiddenText;
+            if (state == DeviceState.KeyLost) return "Windows can no longer open this PC's key, for example after a password reset. Uninstall Support and set it up again.";
             return NotRunning;
         }
         // The panel's actions for a state and mode. "allow_any_time" only while active and asking first; "uninstall"
@@ -7397,8 +7943,8 @@ namespace SupportMcp {
         public static bool CanCheck(string state) { return state == DeviceState.Active || state == DeviceState.Pending || state == DeviceState.Offline; }
         public static string CheckLabel(bool checking) { return checking ? Checking : CheckNow; }
         public static bool ShowTeamOnly(string state, string access) { return access == "any" && ShowMode(state); }
-        // A removed or unapproved PC has no access left, so it shows no mode line.
-        public static bool ShowMode(string state) { return state != DeviceState.Removed && state != DeviceState.Expired; }
+        // A removed, unapproved or forbidden PC, or one without its key, has no access left, so it shows no mode line.
+        public static bool ShowMode(string state) { return state != DeviceState.Removed && state != DeviceState.Expired && state != DeviceState.Forbidden && state != DeviceState.KeyLost; }
         // The newest few history lines, newest first.
         public static List<string> Recent(System.Collections.ArrayList history, int n) {
             var lines = new List<string>();
@@ -7463,6 +8009,7 @@ namespace SupportMcp {
             Title = "Support"; ShowInTaskbar = false; Topmost = true;
             Width = CardWidth + 2 * Pad; SizeToContent = SizeToContent.Height; WindowStartupLocation = WindowStartupLocation.Manual;
             Foreground = p.Ink;
+            SizeChanged += delegate { if (IsVisible) ToCorner(); }; // a line more must not push the last ones off the screen
             Grid inner; var card = Ui.Card(p, CardWidth, out inner);
             var root = new Grid { Margin = new Thickness(Pad) }; root.Children.Add(card); Content = root;
             var stack = new StackPanel(); inner.Children.Add(stack);
@@ -7515,7 +8062,7 @@ namespace SupportMcp {
         // Shows a status frame, or null when the service did not answer.
         public void Render(Dictionary<string, object> status) {
             if (status == null) {
-                nameLine.Text = "Support"; modeLine.Text = ""; stateLine.Text = TrayText.NotRunning;
+                nameLine.Text = "Support"; modeLine.Text = ""; stateLine.Text = TrayText.Down();
                 teamOnly.Visibility = Visibility.Collapsed; allow.Visibility = Visibility.Collapsed; confirmBox.Visibility = Visibility.Collapsed;
                 noOne.Visibility = Visibility.Collapsed; historyBox.Children.Clear(); versionLine.Visibility = Visibility.Collapsed;
                 endSession.Visibility = Visibility.Collapsed; checkNow.Visibility = Visibility.Collapsed;
@@ -7526,7 +8073,7 @@ namespace SupportMcp {
             versionLine.Visibility = versionLine.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             string state = Wire.Text(status, "state"), access = Wire.Text(status, "access");
             nameLine.Text = Wire.Text(status, "name");
-            modeLine.Text = TrayText.Mode(access);
+            modeLine.Text = TrayText.Mode(access) + (Scope.Current.IsUser ? " " + TrayText.OnlySignedIn : "");
             modeLine.Visibility = TrayText.ShowMode(state) ? Visibility.Visible : Visibility.Collapsed;
             stateLine.Text = TrayText.State(state, Wire.Text(status, "confirm"));
             teamOnly.Visibility = TrayText.ShowTeamOnly(state, access) ? Visibility.Visible : Visibility.Collapsed;
@@ -7550,8 +8097,8 @@ namespace SupportMcp {
         public void Checking(bool on) { checkNow.Content = TrayText.CheckLabel(on); checkNow.IsEnabled = !on; }
         public void Note(string text) { note.Text = text ?? ""; note.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible; }
         // Bottom right of the work area, by the clock.
-        public void Place() {
-            UpdateLayout();
+        public void Place() { UpdateLayout(); ToCorner(); }
+        void ToCorner() {
             Rect area = SystemParameters.WorkArea;
             Left = area.Right - Width + Pad - 8; Top = area.Bottom - ActualHeight + Pad - 8;
         }
@@ -7566,19 +8113,20 @@ namespace SupportMcp {
         public static Dictionary<string, object> Ask(string type) { return Gated(delegate { return AskNow(type); }); }
         static Dictionary<string, object> AskNow(string type) {
             try {
-                using (var c = Pipes.Client(DeviceService.PipeName)) {
+                using (var c = Pipes.Client(Scope.Current.PipeName)) {
                     c.Connect(1500);
-                    // Trust only a server in session 0 (the service), so a squatter in this session cannot answer.
-                    if (!Pipes.ServerIsService(c.SafePipeHandle)) return null;
+                    // Trust only a server in session 0 (the service), so a squatter in this session cannot answer. A user install
+                    // trusts a process of the same user.
+                    if (!Scope.Current.TrustsServer(c.SafePipeHandle)) return null;
                     Pipes.Write(c, Wire.Map("type", type));
                     return Pipes.Read(c, DeviceService.PipeReadMax, UiServer.ReadMs);
                 }
             } catch (Exception) { return null; }
         }
         // A second start in the session (the setup's Open Support) asks the running tray to open its panel.
-        const string ShowEvent = "Local\\SupportMcpTrayShow";
         public static void Run(Application app) {
-            bool first; using (var mutex = new Mutex(true, "Local\\SupportMcpTray", out first)) {
+            string ShowEvent = "Local\\" + Scope.Current.TrayName + "Show";
+            bool first; using (var mutex = new Mutex(true, "Local\\" + Scope.Current.TrayName, out first)) {
                 if (!first) { try { using (var show = EventWaitHandle.OpenExisting(ShowEvent)) { Native.AllowSetForegroundWindow(-1); show.Set(); } } catch (Exception) { } return; }
                 // Created first, so a second start during the icon and panel setup is not dropped. It stays null when another object holds the name.
                 EventWaitHandle showRequests = null;
@@ -7601,6 +8149,7 @@ namespace SupportMcp {
                     if (busy.Set) return; busy.Set = true;
                     ThreadPool.QueueUserWorkItem(delegate {
                         var st = Ask("status");
+                        if (st == null && Scope.Current.IsUser) { Thread.Sleep(2000); st = Ask("status"); } // it may just be starting
                         panel.Dispatcher.BeginInvoke(new Action(delegate {
                             busy.Set = false;
                             panel.Render(st);
@@ -7630,13 +8179,13 @@ namespace SupportMcp {
                 panel.AllowConfirmed += delegate {
                     ThreadPool.QueueUserWorkItem(delegate {
                         var st = Ask("allow_any_time");
-                        panel.Dispatcher.BeginInvoke(new Action(delegate { if (st == null) panel.Note(TrayText.NotRunning); else panel.Render(st); }));
+                        panel.Dispatcher.BeginInvoke(new Action(delegate { if (st == null) panel.Note(TrayText.Down()); else panel.Render(st); }));
                     });
                 };
                 panel.EndSessionClicked += delegate {
                     ThreadPool.QueueUserWorkItem(delegate {
                         var st = Ask("end_session");
-                        panel.Dispatcher.BeginInvoke(new Action(delegate { if (st == null) panel.Note(TrayText.NotRunning); else panel.Render(st); }));
+                        panel.Dispatcher.BeginInvoke(new Action(delegate { if (st == null) panel.Note(TrayText.Down()); else panel.Render(st); }));
                     });
                 };
                 // Check now: the service is asked to check in (the pipe's "refresh"), the button reads "Checking…", and the
@@ -7652,12 +8201,12 @@ namespace SupportMcp {
                             if (st != null && Wire.Number(st, "last_ok_at") > was) break;
                         }
                         var shown = st;
-                        panel.Dispatcher.BeginInvoke(new Action(delegate { panel.Checking(false); if (shown == null) panel.Note(TrayText.NotRunning); else panel.Render(shown); }));
+                        panel.Dispatcher.BeginInvoke(new Action(delegate { panel.Checking(false); if (shown == null) panel.Note(TrayText.Down()); else panel.Render(shown); }));
                     });
                 };
                 panel.UninstallClicked += delegate {
                     bool started = false;
-                    try { string installed = DeviceSetup.InstalledExe(); if (File.Exists(installed)) using (Process.Start(new ProcessStartInfo(installed, "--uninstall") { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() })) { started = true; } } catch (Exception) { }
+                    try { string installed = DeviceSetup.InstalledExe(); if (File.Exists(installed)) using (Process.Start(new ProcessStartInfo(installed, Scope.Current.Args("--uninstall")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() })) { started = true; } } catch (Exception) { }
                     if (!started) panel.Note(TrayText.UninstallMissing);
                     else panel.Hide();
                 };
@@ -7674,8 +8223,15 @@ namespace SupportMcp {
                     try { panel.Dispatcher.BeginInvoke(new Action(delegate { app.Shutdown(); })); } catch (Exception) { }
                 });
                 watcher.IsBackground = true; watcher.Start();
+                // A user install has no service manager: this tray starts the background process and brings it back.
+                var user = Scope.Current as UserScope; var quit = new ManualResetEvent(false);
+                if (user != null) {
+                    var keeper = new Thread(delegate() { user.Keep(quit, delegate { try { panel.Dispatcher.BeginInvoke(refresh); } catch (Exception) { } }); });
+                    keeper.IsBackground = true; keeper.Start();
+                }
                 poll.Start(); refresh();
                 app.Run();
+                quit.Set();
                 poll.Stop();
                 notify.Visible = false; notify.Dispose();
                 if (icon != null) icon.Dispose();
@@ -7736,31 +8292,44 @@ namespace SupportMcp {
             try { only = DeviceInstall.SetupMutex(); try { held = only.WaitOne(0); } catch (AbandonedMutexException) { held = true; } } catch (DeviceInstall.BlockedException) { want.Dispose(); return Blocked; } catch (Exception) { }
             if (!held) { if (only != null) only.Dispose(); want.Dispose(); return Busy; }
             using (want)
+            try { return RemoveLocked(); }
+            finally { try { only.ReleaseMutex(); } catch (Exception) { } only.Dispose(); }
+        }
+        // The same for a user install, by the uninstall window itself: nothing here needs an administrator.
+        public static int RemoveForUser() {
+            Mutex only = null; bool held = false;
+            // The tray may hold the lock for the moment it starts the background process.
+            try { only = Scope.Current.SetupMutex(); try { held = only.WaitOne(5000); } catch (AbandonedMutexException) { held = true; } } catch (DeviceInstall.BlockedException) { return Blocked; } catch (Exception) { }
+            if (!held) { if (only != null) only.Dispose(); return Busy; }
+            try { return RemoveLocked(); }
+            finally { try { only.ReleaseMutex(); } catch (Exception) { } only.Dispose(); }
+        }
+        // The caller holds the setup lock.
+        static int RemoveLocked() {
+            string folder = DeviceSetup.Folder;
+            // An update's trial decides within minutes which version stays; removing the PC meanwhile would race it.
+            // update.json that cannot be read at this moment counts as busy too: try again in a few minutes.
+            var upd = UpdateState.TryLoad(folder);
+            if (upd == null || UpdateSwitch.UninstallBusy(upd, Client.UnixNow())) return Busy;
+            // Only an actual leave call counts as reaching the relay; a missing or damaged device.json leaves the
+            // PC on the team's list, so the final window says so.
+            bool reached = false; string part = "";
             try {
-                string folder = DeviceSetup.Folder;
-                // An update's trial decides within minutes which version stays; removing the PC meanwhile would race it.
-                // update.json that cannot be read at this moment counts as busy too: try again in a few minutes.
-                var upd = UpdateState.TryLoad(folder);
-                if (upd == null || UpdateSwitch.UninstallBusy(upd, Client.UnixNow())) return Busy;
-                // Only an actual leave call counts as reaching the relay; a missing or damaged device.json leaves the
-                // PC on the team's list, so the final window says so.
-                bool reached = false; string part = "";
-                try {
-                    var dev = Wire.Json().Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(folder, "device.json")));
-                    if (dev != null) {
-                        part = Wire.Text(dev, "uninstall_event");
-                        string origin = Wire.Text(dev, "origin"), key = Wire.Text(dev, "key");
-                        if (key.Length > 0 && origin.Length > 0) reached = LeaveReachedRelay(new DeviceLink(origin).Leave(key).Result);
-                    }
-                } catch (Exception) { }
-                DeviceService.SignalUninstall(part);     // every tray watches this and exits
-                try { Thread.Sleep(3000); } catch (Exception) { } // give the trays a few seconds to close themselves
-                EndTrays(folder);                        // best effort for any that remain
-                try { Scm.Remove(DeviceSetup.ServiceName); } catch (Exception) { }
-                DeviceInstall.RemoveRegistry();
-                RemoveFolder(folder);
-                return reached ? Removed : Unreachable;
-            } finally { try { only.ReleaseMutex(); } catch (Exception) { } only.Dispose(); }
+                var dev = Wire.Json().Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(folder, "device.json")));
+                if (dev != null) {
+                    part = Wire.Text(dev, "uninstall_event");
+                    string origin = Wire.Text(dev, "origin"), key = Scope.Current.ReadKey(dev);
+                    if (key.Length > 0 && origin.Length > 0) reached = LeaveReachedRelay(new DeviceLink(origin).Leave(key).Result);
+                }
+            } catch (Exception) { }
+            DeviceService.SignalUninstall(part);     // every tray watches this and exits
+            if (Scope.Current.IsUser) Scope.Current.Stop(); // before EndTrays, which would cut its session off: both run from the folder
+            try { Thread.Sleep(3000); } catch (Exception) { } // give the trays a few seconds to close themselves
+            EndTrays(folder);                        // best effort for any that remain
+            try { Scope.Current.Remove(); } catch (Exception) { }
+            DeviceInstall.RemoveRegistry();
+            RemoveFolder(folder);
+            return reached ? Removed : Unreachable;
         }
         // Ends every tray started from any exe in folder: support.exe or any version file, whatever an update renamed. Only
         // processes in a signed-in session (never session 0, where the service and the update switch run), and only those
@@ -7776,13 +8345,13 @@ namespace SupportMcp {
         }
         // Rename the folder aside so a fresh install at the original path is never blocked, then delete it or queue it
         // for the next restart (DeviceInstall.RemoveFolderAside, junction-safe and shared with the install's rollback).
-        static void RemoveFolder(string folder) { DeviceInstall.RemoveFolderAside(folder); }
+        static void RemoveFolder(string folder) { Scope.Current.RemoveFolder(folder); }
         internal static void TestRemoveFolder(string folder) { RemoveFolder(folder); }
 
         public static void Run(Application app, string exe) {
             // Run from a Temp copy, so the install folder (support.exe) is not held open while it is removed.
             if (NeedsRestage(exe)) {
-                try { string staged = Elevation.Stage(exe); using (Process.Start(new ProcessStartInfo(staged, "--uninstall") { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() })) { } } catch (Exception) { }
+                try { string staged = Elevation.Stage(exe); using (Process.Start(new ProcessStartInfo(staged, Scope.Current.Args("--uninstall")) { UseShellExecute = false, WorkingDirectory = Path.GetTempPath() })) { } } catch (Exception) { }
                 return;
             }
             bool first; using (var mutex = new Mutex(true, "Local\\SupportMcpUninstall", out first)) {
@@ -7869,8 +8438,8 @@ namespace SupportMcp {
             worker = new Thread(delegate() {
                 int exit = DeviceUninstall.Fail; bool unavailable = false, declined = false;
                 try {
-                    Consent path = ConsentPath.Detect();
-                    if (path == Consent.Unavailable) unavailable = true;
+                    if (Scope.Current.IsUser) exit = DeviceUninstall.RemoveForUser();
+                    else if (ConsentPath.Detect() == Consent.Unavailable) unavailable = true;
                     else {
                         string nonce = Elevation.Nonce(); string staged = Elevation.Stage(exe);
                         using (var want = Elevation.Want("device-remove", nonce))
@@ -7901,7 +8470,8 @@ namespace SupportMcp {
         void Render() {
             if (screen == Screen.Confirm) {
                 heading.Text = "Uninstall Support?";
-                body.Text = "This removes the app, the background service that lets your support team see this PC, and this PC's saved access. Your support team can no longer connect.";
+                body.Text = Scope.Current.IsUser ? "This removes the app and this PC's saved access from your Windows account. Your support team can no longer connect."
+                    : "This removes the app, the background service that lets your support team see this PC, and this PC's saved access. Your support team can no longer connect.";
             } else if (screen == Screen.Removing) {
                 heading.Text = "Removing Support…"; body.Text = "This takes a moment.";
             } else if (screen == Screen.Unavailable) {
@@ -7926,6 +8496,16 @@ namespace SupportMcp {
     public static class Program {
         [STAThread] public static void Main(string[] args) {
             string role = args.Length > 0 ? args[0] : "", executable = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            // A role of an install for one account ends with --user; the roles below then see their usual arguments.
+            if (args.Length > 1 && args[args.Length - 1] == UserScope.Flag && UserScope.Takes(role)) {
+                try { Scope.Current = new UserScope(); } catch (Exception) { return; }
+                Array.Resize(ref args, args.Length - 1);
+            }
+            if (role == UserScope.AgentRole) {
+                int code = DeviceSetup.Refused;
+                try { var user = new UserScope(); Scope.Current = user; if (args.Length == 1) code = user.RunAgent(executable); } catch (Exception) { }
+                Environment.Exit(code);
+            }
             // The roles that run elevated or as SYSTEM show nothing at all: no window, no message box.
             if (role == "--service") { try { ServiceBase.Run(new SupportService(executable, Wire.ReadConfig(executable))); } catch (Exception) { } return; }
             if (role == "--device-service") { try { ServiceBase.Run(new DeviceService(executable)); } catch (Exception) { } return; }

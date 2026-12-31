@@ -304,9 +304,11 @@ wizard with these steps:
 2. **The PC's name.** Up to 100 characters.
 3. **How support may connect.** "Ask me each time" or "Connect any time
    (unattended)". Nothing is preselected.
-4. **How much control.** Full control or limited support. Nothing is preselected.
-5. **Install.** Windows asks once for permission. This is the consent to the
-   install, together with the owner's choices above.
+4. **How much control.** Full control, limited support, or limited support only
+   for this person ([below](#installing-without-an-administrator)). Nothing is
+   preselected.
+5. **Install.** Windows asks once for permission, except for the third choice.
+   This is the consent to the install, together with the owner's choices above.
 
 A PC that joined without a code shows a six-digit number. The owner reads it to a
 technician, who approves the PC with it. The number stays on the screen, and in
@@ -331,6 +333,52 @@ The install puts these on the PC:
 
 Running the wizard on a PC that is already set up says so and opens the tray.
 
+### Installing without an administrator
+
+The third choice in step 4 is "Limited support, only for me". It installs Support
+for the signed-in Windows account and needs no administrator: Windows shows no
+permission prompt. A person whose account cannot install programs, or who
+got no permission, can go back in the wizard and choose it.
+
+What is different from an install for the whole PC:
+
+- **It works only while that person is signed in to Windows.** After a restart or a
+  sign-out the PC is offline until they sign in again. While the PC is
+  locked, commands and files work. The screen can't be used: a screenshot shows
+  the lock screen or answers that the screen cannot be reached. When that person
+  switches to another Windows user or disconnects Remote Desktop, nothing works
+  until they are back: a new connection is declined, and a live session refuses
+  commands, files, the screen, and listing or closing programs.
+- **It is always limited support.** Everything runs as that person, with their
+  normal rights. It can never become full control, so the tools that need full
+  control (restart, shutdown, install, uninstall, `block_input`, `send_sas`) are refused.
+- **The team sees it.** The PC's `os` ends with "(this user only)" in
+  `device_list`, the API and the technician app.
+- **Where it is.** `%LOCALAPPDATA%\Programs\SupportMCP`, a startup entry and an Apps
+  entry of that account. There is no service and no scheduled task. One background
+  process runs as the user. The tray starts it at sign-in and starts it again if it stops.
+- **Administrator rights are refused.** The setup and the background process do
+  not run with an administrator's elevated token: UAC switched off for an administrator, the built-in
+  Administrator account, or "Run as administrator". An administrator's normal account with
+  UAC on works.
+- **It protects less.** Any program that runs as that person can read the PC's
+  key, change the app or stop it. The rules the PC enforces are only
+  as strong as that account. See the [security model](security-model.md).
+
+The updates, the tray, the question before a session and the team's rules are the same. Each Windows
+account on a PC can have its own install, and each is its own entry in the team's
+list. If Support is already installed for the whole PC, the wizard says so.
+
+If an administrator resets the password of a local account, Windows can no longer open the
+PC's key. Support then cannot connect, and the tray says so. Uninstall it and set it up again.
+
+**An organization can forbid it.** Set the DWORD value `DisableUserInstall` to `1` under
+`HKLM\SOFTWARE\Policies\SupportMCP` (the 64-bit registry), for example with Group Policy
+Preferences. The wizard then answers "Your organization does not allow this on this PC."
+An install that is already there ends its session, stops checking in and shows the same
+sentence in the tray, within about 30 seconds. It goes on when the value is removed. Support only reads this value.
+To block the program itself, use AppLocker or App Control for Business.
+
 ## Updates
 
 A saved PC updates itself in the background, with no prompt and no window. At a
@@ -343,7 +391,7 @@ check-in the relay may offer its current release. The PC takes it only when:
   signed release), and has not failed on this PC before;
 - the downloaded app has exactly the size and SHA-256 that the note names.
 
-The PC writes the new version as its own file in `%ProgramFiles%\SupportMCP`,
+For an install for the whole PC, the PC writes the new version as its own file in `%ProgramFiles%\SupportMCP`,
 points the service, the tray's startup entry and the Apps entry at it, and
 starts it on trial. If the new version crashes, fails to start, gets a protocol
 refusal or another refusal from the relay, or has no answer from it within 4
@@ -353,6 +401,11 @@ the relay is still unreachable at the end of the trial. A restart during the
 trial starts a fresh 4 minutes. The tray's history says "Support updated to version 0.5.1" or
 that it went back, and the tray shows the version. Tray icons already running keep
 the old version until the next sign-in.
+
+An install for one account takes the same releases, with the same checks and the same
+trial. The new version is a file of its own in `%LOCALAPPDATA%\Programs\SupportMCP`, and
+the background process takes the place of the service. The startup entry and the Apps
+entry under `HKCU` move to the new version only when its trial has gone well.
 
 A release reaches 10% of PCs for a day, then half for a day, then all.
 `UPDATE_ROLLOUT` pauses it or pins a share, and a PC that waits for approval is
@@ -391,13 +444,13 @@ without asking, and the team's rules still limit what that technician can do.
 ## Uninstalling
 
 The owner can uninstall from Settings > Apps, or with "Uninstall Support" in the
-tray. Windows asks once for permission. Then:
+tray. Windows asks once for permission (not for an install for one account). Then:
 
 - The relay forgets the PC, so its key stops working.
 - The tray closes, also one still running an older version.
-- The service, the startup entry, the Apps entry and the folder, with every
-  version of the app in it, are removed. Anything still locked is deleted at the
-  next restart.
+- The service (or that account's background process), the startup entry, the Apps
+  entry and the folder, with every version of the app in it, are removed. Anything
+  still locked is deleted at the next restart, or for one account within about a minute.
 
 During the few minutes an update is on trial, uninstall changes nothing and says
 to try again in a few minutes.
