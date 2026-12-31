@@ -1662,6 +1662,17 @@ public static class AppTests {
         IntPtr token = real.UserToken((uint)session); Assert(token != IntPtr.Zero && real.UserToken((uint)session + 1) == IntPtr.Zero, "a token for its own session only");
         using (var id = new WindowsIdentity(token)) Assert(id.User.Equals(me), "the token is this user's"); CommandJobClose(token);
         Assert(real.Target().Session == (uint)session, "a session runs in this Windows session only");
+        // The person switched users or disconnected: no token, so no question, command, file or screen operation until they are back.
+        var active = new DeviceService.TargetChoice { Kind = DeviceService.Target.Console, Session = 5 }; var away = new DeviceService.TargetChoice { Kind = DeviceService.Target.Nobody, Session = 5 };
+        Assert(UserScope.Here(active, 5) && !UserScope.Here(active, 6) && !UserScope.Here(away, 5), "a token only while the session is the active one");
+        Scope.Current = real; string own = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var gone = new ScreenHost(own, "SupportMcpUserTest-" + Guid.NewGuid().ToString("N").Substring(0, 8), own, "00000000", 0, true, true, (uint)session, me, delegate { return IntPtr.Zero; });
+        try {
+            var shot = gone.ScreenOp(Wire.Map("type", "screen", "action", Wire.Map("name", "screenshot")), new ManualResetEvent(false));
+            Assert(!Wire.Flag(shot, "ok") && Wire.Text(shot, "error") == ScreenHost.NotActive, "the screen is refused while the person is away: " + Wire.Text(shot, "error"));
+            string profile, refused = ""; try { gone.UserToken(out profile); } catch (ArgumentException e) { refused = e.Message; }
+            Assert(refused == ScreenHost.NotActive && gone.UserName == Environment.UserName, "and so are commands and files, and the session keeps the person's name: " + refused);
+        } finally { gone.Helper.Close(); Scope.Current = null; }
         Console.WriteLine("PASS an install for one account: names and access lists of this user only, no elevated token, the policy, the protected key, the growing wait, squatters, and the machine-wide scope unchanged");
     }
     static void CommandJobClose(IntPtr h) { Native.CloseHandle(h); }
@@ -1774,6 +1785,10 @@ public static class AppTests {
                 // start. The next sign-in's tray starts it, sees it end, and runs the old version's rollback.
                 quit.Set(); Assert(keeper.Join(10000), "the tray's watch ends"); quit.Reset(); scope.Stop();
                 Assert(pid() == 0, "a stop ends the background process");
+                // One that cannot read its record ends itself, so the tray tries again instead of waiting for it.
+                string record = Path.Combine(folder, "device.json"); File.Move(record, record + ".aside");
+                using (var blind = Process.Start(new ProcessStartInfo(good, "--user-agent") { UseShellExecute = false, CreateNoWindow = true })) Assert(blind.WaitForExit(30000) && blind.ExitCode == DeviceSetup.Refused, "a background process without its record ends");
+                File.Move(record + ".aside", record);
                 var cut = UpdateState.TryLoad(folder); cut.Failed.Clear(); cut.Phase = UpdateState.Trial; cut.From = good; cut.FromVersion = "99.0.0"; cut.To = bad; cut.Version = "99.0.1"; cut.Deadline = Client.UnixNow() + 240000; cut.Save(folder);
                 File.WriteAllBytes(bad, self);
                 Assert(UpdateSwitch.Same(scope.InstalledExe(), bad) && entry("SupportMcpTray").Contains(Path.GetFileName(good)), "the trial's version is started by the old tray");
@@ -1793,20 +1808,25 @@ public static class AppTests {
                 // The organization's policy: the tray is told, no check-in goes out, and lifting it brings everything back.
                 // Its first check-in may still have met the 426, whose next try is six hours away: ask again.
                 Assert(Until(delegate { Tray.Ask("refresh"); return state() == DeviceState.Active; }, 30000), "active before the policy: " + state());
+                relay.Body = HelloWith("ask", "limited", null, null);
+                Assert(Until(delegate { Tray.Ask("refresh"); return Wire.Text(Tray.Ask("status") ?? new Dictionary<string, object>(), "access") == "ask"; }, 45000), "it asks first, so any time could be turned on");
                 File.WriteAllText(Path.Combine(beside, "policy.txt"), "1");
                 Assert(Until(delegate { return state() == DeviceState.Forbidden; }, 45000), "the policy shows in the tray: " + state());
-                int sent = relay.Device("/device/hello").Count; Tray.Ask("refresh"); Tray.Ask("allow_any_time"); Thread.Sleep(1500);
-                Assert(relay.Device("/device/hello").Count == sent && pid() != 0, "nothing is sent while the policy forbids it, and the process stays to say so");
+                int sent = relay.Device("/device/hello").Count; Tray.Ask("refresh"); Tray.Ask("allow_any_time");
+                Assert(state() == DeviceState.Forbidden && relay.Device("/device/hello").Count == sent && pid() != 0, "no check-in goes out while the policy forbids it, and the process stays to say so");
                 File.Delete(Path.Combine(beside, "policy.txt"));
                 Assert(Until(delegate { return state() == DeviceState.Active && relay.Device("/device/hello").Count > sent; }, 45000), "without the policy it goes on by itself");
+                // Turned on now, it sends the first and only update: the one asked for under the policy never went out.
+                Assert(relay.Device("/device/update").Count == 0, "any time cannot be turned on under the policy"); Tray.Ask("allow_any_time");
+                Assert(Until(delegate { return relay.Device("/device/update").Count > 0; }, 20000) && relay.Device("/device/update").Count == 1, "without the policy it can");
 
                 // Uninstall, with no administrator: the relay is told, and nothing stays.
                 Assert(DeviceUninstall.RemoveForUser() == DeviceUninstall.Removed, "the uninstall reaches the relay");
                 Assert(relay.Device("/device/leave").Count == 1 && Wire.Text(relay.Device("/device/leave")[0], "auth") == "Bearer smd1.default.id.secret", "it leaves with the PC's key");
                 Assert(pid() == 0 && !Directory.Exists(folder) && entry("SupportMcpTray") == "" && entry("UninstallString") == null && !scope.Installed(), "no process, folder, startup value or Apps entry stays");
                 Assert(Directory.GetDirectories(beside, "SupportMCP.removed-*").Length == 0, "and nothing is set aside");
-                Thread.Sleep(1500); Assert(pid() == 0 && !Directory.Exists(folder), "the tray's watch starts nothing after it");
                 quit.Set(); Assert(keeper.Join(10000), "the watch ends"); keeper = null;
+                Assert(pid() == 0 && !Directory.Exists(folder), "the tray's watch started nothing after it");
 
                 // A leftover of an install cut short: a folder, a running process and no Apps entry. The next install cleans it.
                 Assert(install() == DeviceSetup.Active, "an install after an uninstall works"); int stray = pid();

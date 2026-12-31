@@ -1504,7 +1504,8 @@ namespace SupportMcp {
                         if (Full != null && runAs != "system") token = Full.UserToken(out cwd);
                         File.WriteAllText(file, prefix + Wire.Text(frame, "command"), new UTF8Encoding(true));
                         // The work folder is SYSTEM's own. The user the command runs as may read this one script, not change it.
-                        if (token != IntPtr.Zero) using (var identity = new WindowsIdentity(token)) File.SetAccessControl(file, FullAcl.Script(identity.User));
+                        // In a user install the folder is that user's already, and a narrower list would keep a cut-off script from being removed.
+                        if (token != IntPtr.Zero && !Scope.Current.IsUser) using (var identity = new WindowsIdentity(token)) File.SetAccessControl(file, FullAcl.Script(identity.User));
                         using (var job = new CommandJob()) return job.Run(file, cwd, (int)Math.Max(1, Math.Min(600, Wire.Number(frame, "timeout_s"))), stop, token);
                     } finally { if (token != IntPtr.Zero) Win.CloseHandle(token); try { File.Delete(file); } catch (Exception) { } }
                 }
@@ -4323,6 +4324,9 @@ namespace SupportMcp {
     // the corner window and every command run with that user's own token, and nothing works once another user is there.
     sealed class ScreenHost {
         public const string NoUser = "the person this session was started for is no longer signed in here";
+        // A user install, while its Windows session is not the active one.
+        public const string NotActive = "the person this session was started for switched users or disconnected; try again when they are back";
+        static string Away { get { return Scope.Current.IsUser ? NotActive : NoUser; } }
         readonly string windowExe, windowId; readonly long windowDelayMs; readonly bool limited, pinned; readonly uint session;
         readonly SecurityIdentifier user; readonly Func<uint, IntPtr> queryUser;
         public readonly HelperHost Helper;
@@ -4376,7 +4380,7 @@ namespace SupportMcp {
         public string UserName {
             get {
                 IntPtr token = UserIn(Session());
-                if (token == IntPtr.Zero) return "SYSTEM";
+                if (token == IntPtr.Zero) return Scope.Current.IsUser ? Environment.UserName : "SYSTEM";
                 try { using (var id = new WindowsIdentity(token)) { string n = id.Name; return n.Substring(n.LastIndexOf('\\') + 1); } } finally { Native.CloseHandle(token); }
             }
         }
@@ -4387,6 +4391,8 @@ namespace SupportMcp {
                 if (Wire.Text(frame, "type") == "control") return Wire.Map("ok", false, "error", "this PC is set to limited support; only the person at the PC can choose full control, in the setup");
                 string n = a == null ? "" : Wire.Text(a, "name");
                 if (n == "block_input" || n == "send_sas") return Wire.Map("ok", false, "error", Screen.NoFull);
+                // The helper lives on while the person is away, so a user install looks first, as UserToken does for commands and files.
+                if (Scope.Current.IsUser) { IntPtr here = UserIn(Session()); if (here == IntPtr.Zero) return Wire.Map("ok", false, "error", NotActive); Native.CloseHandle(here); }
             } else if (Wire.Text(frame, "type") == "control") return Wire.Map("ok", true, "control", "full", "text", "full control is already on");
             // The own-window guard covers the corner window this service started and the app that installed it, nothing else.
             var pids = new List<int>(); if (windowPid != 0) pids.Add(windowPid); if (AppPid != 0) pids.Add(AppPid);
@@ -4417,7 +4423,7 @@ namespace SupportMcp {
         // user's own token as Windows gave it (filtered for an administrator), never the elevated one.
         public IntPtr UserToken(out string profile) {
             uint s = Session(); IntPtr token = UserIn(s);
-            if (limited) { if (token == IntPtr.Zero) throw new ArgumentException(NoUser); profile = Native.Profile(token); return token; }
+            if (limited) { if (token == IntPtr.Zero) throw new ArgumentException(Away); profile = Native.Profile(token); return token; }
             bool signedIn = token != IntPtr.Zero;
             if (TokenChoice.Pick(false, signedIn, 0) == RunAs.Nobody) throw new ArgumentException(TokenChoice.NobodySignedIn);
             if (TokenChoice.Pick(false, true, Native.ElevationType(token)) == RunAs.ElevatedUser) {
@@ -5550,7 +5556,10 @@ namespace SupportMcp {
             uint mine = (uint)Process.GetCurrentProcess().SessionId;
             return new DeviceService.TargetChoice { Kind = Native.ActiveSessions().Contains(mine) ? DeviceService.Target.Console : DeviceService.Target.Nobody, Session = mine };
         }
-        public override IntPtr UserToken(uint session) { return session == (uint)Process.GetCurrentProcess().SessionId ? Native.OwnToken() : IntPtr.Zero; }
+        // Every question, command, file and screen operation of a session takes its token here, so all of them stop while the
+        // person has switched users or disconnected Remote Desktop, and go on when they are back. A locked session stays active.
+        public override IntPtr UserToken(uint session) { return Here(Target(), session) ? Native.OwnToken() : IntPtr.Zero; }
+        internal static bool Here(DeviceService.TargetChoice t, uint session) { return t.Kind != DeviceService.Target.Nobody && t.Session == session; }
 
         // ---- the background process
         // How long a start waits for it to come up, and a stop for it to end by itself. SteadyMs: a run this long starts the
@@ -5582,7 +5591,7 @@ namespace SupportMcp {
                             if (stop == null) return DeviceSetup.Blocked;
                             // A sign-out in a session cut the last run off before it removed its private command folder.
                             foreach (string old in Directory.GetDirectories(folder, "remote-support-*")) try { Native.DeleteTree(old); } catch (Exception) { }
-                            new DeviceService(exe).RunUntil(stop);
+                            if (!new DeviceService(exe).RunUntil(stop)) return DeviceSetup.Refused;
                         }
                     } finally { one.ReleaseMutex(); }
                 }
@@ -5609,7 +5618,12 @@ namespace SupportMcp {
             } catch (Exception) { return false; } // the file is gone, or Windows refuses to run it
         }
         public override void Create(string exe) { }
-        public override void StartNew() { if (!StartOnce()) throw new IOException("the background process did not start"); }
+        // Up, and answering its status pipe: only then is a fresh install done.
+        public override void StartNew() {
+            var clock = Stopwatch.StartNew(); bool up = StartOnce();
+            while (up && Tray.Ask("status") == null) { if (clock.ElapsedMilliseconds > UpMs) up = false; else { Thread.Sleep(200); using (var p = Agent()) up = p != null; } }
+            if (!up) throw new IOException("the background process did not start");
+        }
         public override void Remove() { Stop(); }
         public override void Start(bool retry) {
             var clock = Stopwatch.StartNew(); int wait = 1000;
@@ -6599,11 +6613,13 @@ namespace SupportMcp {
 
         // A user install: the same work without the service manager, until stop is set. A sign-out or a restart ends the
         // process with no word to the relay, so a session the person allowed is rejoined after the next sign-in.
-        internal void RunUntil(WaitHandle asked) { OnStart(null); asked.WaitOne(); OnStop(); }
+        // False when it could not begin (device.json cannot be read now): the process then ends, so the tray tries again.
+        internal bool RunUntil(WaitHandle asked) { OnStart(null); bool ran = WaitHandle.WaitAny(new WaitHandle[] { asked, unready }) == 0; OnStop(); return ran; }
+        readonly ManualResetEvent unready = new ManualResetEvent(false);
 
         void Run() {
             try {
-                if (!Prepare()) return; // no device.json, or a damaged one: nothing to run
+                if (!Prepare()) { unready.Set(); return; } // no device.json, or a damaged one: nothing to run
                 uninstall = CreateUninstall();
                 bool off = Forbid();
                 StartPipe();

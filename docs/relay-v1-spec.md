@@ -2918,7 +2918,9 @@ and `UserScope` is this install:
   that under the policy it stays up to say so. It holds the mutex `Global\SupportMcpUser-<SID>-Agent`, so one runs per
   user, and makes the event `Global\SupportMcpUser-<SID>-Agent-<pid>`. That event shows which process it is, and
   setting it asks for a clean stop. It hosts a session only in its own Windows session and only while that
-  session is active, and declines `nobody` otherwise. It never sends an `end` when Windows signs out or
+  session is active, and declines `nobody` otherwise. When the person switches users or disconnects Remote Desktop during a session, it
+  stays connected but refuses every command, file and screen operation until their session is active again. A command that already runs
+  is not cut off. A locked session counts as active. It never sends an `end` when Windows signs out or
   restarts, so an accepted session is rejoined after the next sign-in.
 - *The tray* starts it at sign-in and again after it ends: after 2 seconds, doubling to 5 minutes, and from 2
   seconds again after a run of 10 minutes. It starts nothing while Windows signs out or while the setup lock is held. Its mutex is

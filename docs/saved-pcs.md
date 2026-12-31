@@ -345,7 +345,10 @@ What is different from an install for the whole PC:
 - **It works only while that person is signed in to Windows.** After a restart or a
   sign-out the PC is offline until they sign in again. While the PC is
   locked, commands and files work. The screen can't be used: a screenshot shows
-  the lock screen or answers that the screen cannot be reached.
+  the lock screen or answers that the screen cannot be reached. When that person
+  switches to another Windows user or disconnects Remote Desktop, nothing works
+  until they are back: a new connection is declined, and a live session refuses
+  commands, files and the screen.
 - **It is always limited support.** Everything runs as that person, with their
   normal rights. It can never become full control, so the tools that need full
   control (restart, shutdown, install, uninstall, `block_input`, `send_sas`) are refused.
@@ -388,10 +391,7 @@ check-in the relay may offer its current release. The PC takes it only when:
   signed release), and has not failed on this PC before;
 - the downloaded app has exactly the size and SHA-256 that the note names.
 
-An install for one account takes the same releases, with the same checks and the same
-trial. Its background process takes the place of the service.
-
-The PC writes the new version as its own file in `%ProgramFiles%\SupportMCP`,
+For an install for the whole PC, the PC writes the new version as its own file in `%ProgramFiles%\SupportMCP`,
 points the service, the tray's startup entry and the Apps entry at it, and
 starts it on trial. If the new version crashes, fails to start, gets a protocol
 refusal or another refusal from the relay, or has no answer from it within 4
@@ -401,6 +401,11 @@ the relay is still unreachable at the end of the trial. A restart during the
 trial starts a fresh 4 minutes. The tray's history says "Support updated to version 0.5.1" or
 that it went back, and the tray shows the version. Tray icons already running keep
 the old version until the next sign-in.
+
+An install for one account takes the same releases, with the same checks and the same
+trial. The new version is a file of its own in `%LOCALAPPDATA%\Programs\SupportMCP`, and
+the background process takes the place of the service. The startup entry and the Apps
+entry under `HKCU` move to the new version only when its trial has gone well.
 
 A release reaches 10% of PCs for a day, then half for a day, then all.
 `UPDATE_ROLLOUT` pauses it or pins a share, and a PC that waits for approval is
