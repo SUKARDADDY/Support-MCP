@@ -1658,9 +1658,10 @@ public static class AppTests {
             Assert(RunScreen.Check("dir \\\\.\\pipe\\SupportMcpUser-1", new RulesDoc()) != null, "and so are its names");
         } finally { Scope.Current = null; }
         Assert(Scope.Current == Scope.Machine, "null is the machine-wide scope");
-        // The process's own token copy is the user's, and only for its own session.
-        IntPtr token = real.UserToken((uint)session); Assert(token != IntPtr.Zero && real.UserToken((uint)session + 1) == IntPtr.Zero, "a token for its own session only");
-        using (var id = new WindowsIdentity(token)) Assert(id.User.Equals(me), "the token is this user's"); CommandJobClose(token);
+        // The process's own token copy is the user's, and only for its own session while that is the active one (session 0 never is).
+        bool signedIn = real.Target().Kind != DeviceService.Target.Nobody;
+        IntPtr token = real.UserToken((uint)session); Assert((token != IntPtr.Zero) == signedIn && real.UserToken((uint)session + 1) == IntPtr.Zero, "a token for its own active session only");
+        if (signedIn) { using (var id = new WindowsIdentity(token)) Assert(id.User.Equals(me), "the token is this user's"); CommandJobClose(token); }
         Assert(real.Target().Session == (uint)session, "a session runs in this Windows session only");
         // The person switched users or disconnected: no token, so no question, command, file or screen operation until they are back.
         var active = new DeviceService.TargetChoice { Kind = DeviceService.Target.Console, Session = 5 }; var away = new DeviceService.TargetChoice { Kind = DeviceService.Target.Nobody, Session = 5 };
